@@ -47,12 +47,15 @@ const csp = [
   ...((process.env.NEXT_PUBLIC_APP_URL ?? "").startsWith("https://") ? ["upgrade-insecure-requests"] : []),
 ].join("; ");
 
+// additive hardening: browser capabilities this platform never uses stay off for every page (and for any embedded script)
+const hardenedFeatures = "usb=(), serial=(), hid=(), bluetooth=(), midi=(), accelerometer=(), gyroscope=(), magnetometer=(), display-capture=()";
+
 const securityHeaders = [
   { key: "Content-Security-Policy", value: csp },
   { key: "X-Frame-Options", value: "DENY" },
   { key: "X-Content-Type-Options", value: "nosniff" },
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
-  { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(), payment=()" },
+  { key: "Permissions-Policy", value: `camera=(), microphone=(), geolocation=(), payment=(), ${hardenedFeatures}` },
   { key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains; preload" },
   { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
   // wave 14: extra hardening
@@ -111,7 +114,7 @@ const billingHeaders = [
   { key: "Content-Security-Policy", value: billingCsp },
   // PayPal may open a small secure window for some cards / 3-D Secure
   { key: "Cross-Origin-Opener-Policy", value: "same-origin-allow-popups" },
-  { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(), payment=(self \"https://www.paypal.com\")" },
+  { key: "Permissions-Policy", value: `camera=(), microphone=(), geolocation=(), payment=(self "https://www.paypal.com"), ${hardenedFeatures}` },
 ];
 
 const nextConfig: NextConfig = {

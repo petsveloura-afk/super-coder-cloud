@@ -6,6 +6,7 @@
  * Edit this file to make the whole team smarter — no other code needs to change.
  */
 import type { RoleKey } from "./roles";
+import { TEAM_SAFEGUARDS, expertisePlusPrompt } from "./doctrine-plus";
 
 /** the way every employee thinks and works (English for the model; the output language is set separately) */
 export const WORKING_DOCTRINE = [
@@ -136,7 +137,9 @@ export const EXPERTISE: Record<RoleKey, string[]> = {
 /** the role's expertise as prompt text */
 export function expertisePrompt(role: RoleKey): string {
   const xs = EXPERTISE[role] ?? EXPERTISE.custom;
-  return `YOUR EXPERTISE (how a real ${role.replace(/_/g, " ")} specialist works — apply it):\n${xs.map((x, i) => `  ${i + 1}. ${x}`).join("\n")}`;
+  const base = `YOUR EXPERTISE (how a real ${role.replace(/_/g, " ")} specialist works — apply it):\n${xs.map((x, i) => `  ${i + 1}. ${x}`).join("\n")}`;
+  // additive depth (doctrine-plus.ts): the role's advanced craft + the team-wide safeguards, after the existing expertise
+  return [base, expertisePlusPrompt(role), TEAM_SAFEGUARDS].filter(Boolean).join("\n\n");
 }
 
 /** extra planning guidance for a manager turning an owner goal into a plan (appended to the existing goal prompt) */

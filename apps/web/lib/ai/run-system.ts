@@ -7,6 +7,7 @@ import { hedgeDelayMs, hedged } from "./speed-core";
 import { hintForFeature } from "./task-hint-core";
 import { busyWaitMs, secondPassBudget } from "./busy-wait-core";
 import type { AIOutcome } from "./run";
+import { withInputTrust } from "./security-notice-core";
 
 /**
  * Metered AI call made by the server itself (automatic replies to customers from
@@ -51,7 +52,8 @@ export async function runAISystem(input: {
     const routedArgs = {
       preferred: input.routeProvider || input.provider || provider,
       model: input.routeProvider && input.routeModel ? input.routeModel : model,
-      system: input.system,
+      // additive: the same input-trust rule on every call (idempotent; prompts with a SECURITY RULES block are untouched)
+      system: withInputTrust(input.system),
       messages: input.messages,
       temperature: input.temperature ?? 0.4,
       maxTokens: input.maxTokens ?? 600,
