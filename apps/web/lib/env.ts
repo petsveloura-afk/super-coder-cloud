@@ -21,10 +21,25 @@ export function missingPublicEnv(): string[] {
   return missing;
 }
 
-/** Only allow same-origin relative redirects ("/x"), never "//evil" or absolute URLs. */
+/**
+ * Only allow same-origin relative redirects ("/x"), never "//evil" or absolute URLs.
+ *
+ * Hardened (security upgrade): browsers and the WHATWG URL parser silently drop TAB / LF / CR from inside a URL, so
+ * "/<TAB>/evil.com" (from ?next=/%09/evil.com) used to pass the old prefix check and then resolve to "//evil.com" —
+ * an open redirect after sign-in. Control characters and backslashes are now refused anywhere in the value, and the
+ * result must resolve to the same origin when parsed the way a browser parses it. Valid paths are returned unchanged.
+ */
 export function safeRedirectPath(value: string | null | undefined, fallback: string): string {
-  if (!value) return fallback;
+  if (!value || value.length > 2048) return fallback;
   if (!value.startsWith("/") || value.startsWith("//") || value.startsWith("/\\")) return fallback;
+  // control characters (incl. TAB / LF / CR / NUL / DEL / C1), line separators and backslashes never belong in an internal path
+  if (/[\u0000-\u001f\u007f-\u009f\u2028\u2029\\]/.test(value)) return fallback;
+  try {
+    const probe = new URL(value, "http://same-origin.invalid");
+    if (probe.origin !== "http://same-origin.invalid") return fallback;
+  } catch {
+    return fallback;
+  }
   return value;
 }
 

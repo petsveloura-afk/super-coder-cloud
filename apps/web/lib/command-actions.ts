@@ -3,6 +3,8 @@
  * matching actions ("new quote", "inbox", "campaign"…) above the contact search.
  * Labels are i18n keys (cmd.<key>); keywords cover he / en / ar typing.
  */
+import { normalizeSearch, scoreText } from "@/lib/search-core";
+
 export interface CommandAction {
   key: string;
   href: string;
@@ -33,22 +35,38 @@ export const COMMAND_ACTIONS: CommandAction[] = [
   { key: "billing", href: "/billing", keywords: ["מנוי", "חבילה", "תשלום", "billing", "plan", "اشتراك"] },
 ];
 
-const norm = (s: string) => s.toLowerCase().replace(/[״"'׳]/g, "").trim();
+/** the module a command opens (first path segment: "/crm?new=1" → "crm") — used to favour what was opened recently */
+export function commandModule(href: string): string {
+  return href.replace(/^\//, "").split(/[/?#]/)[0] ?? "";
+}
 
-/** Actions matching the typed text (label or keyword, substring), best first, max `limit`. */
-export function matchCommands(q: string, label: (key: string) => string, can: (perm: string) => boolean, limit = 6): CommandAction[] {
-  const n = norm(q);
+/**
+ * Actions matching the typed text (label or keyword), best first, max `limit`.
+ * Upgrade: language-aware matching (Hebrew niqqud / final letters / prefixes, Arabic spelling variants, small typos — see
+ * search-core), a whole typed phrase that starts with a keyword still matches ("הצעת מחיר חדשה"), and — only as a tie-break
+ * inside the same quality tier — modules the person opened recently (`recent`, newest first) come first.
+ */
+export function matchCommands(q: string, label: (key: string) => string, can: (perm: string) => boolean, limit = 6, recent: readonly string[] = []): CommandAction[] {
+  const n = normalizeSearch(q);
   if (n.length < 2) return [];
   const scored: { a: CommandAction; s: number }[] = [];
   for (const a of COMMAND_ACTIONS) {
     if (a.perm && !can(a.perm)) continue;
-    const l = norm(label(a.key));
-    let s = 0;
-    if (l.startsWith(n)) s = 3;
-    else if (l.includes(n)) s = 2;
-    else if (a.keywords.some((k) => norm(k).startsWith(n) || n.startsWith(norm(k)))) s = 2;
-    else if (a.keywords.some((k) => norm(k).includes(n))) s = 1;
-    if (s) scored.push({ a, s });
+    const byLabel = scoreText(q, label(a.key));
+    let byKeyword = 0;
+    for (const k of a.keywords) {
+      const nk = normalizeSearch(k);
+      let sc = scoreText(q, k);
+      // the person typed more than the keyword ("הצעת מחיר חדשה"): still a hit on that keyword
+      if (!sc && nk.length >= 2 && n.startsWith(nk)) sc = 70;
+      if (sc > byKeyword) byKeyword = sc;
+    }
+    // a hit on the visible label beats the same quality of hit on a hidden keyword
+    let s = Math.max(byLabel, byKeyword > 0 ? byKeyword - 3 : 0);
+    if (!s) continue;
+    const at = recent.indexOf(commandModule(a.href));
+    if (at >= 0) s += Math.max(0, 4 - at);
+    scored.push({ a, s });
   }
   return scored.sort((x, y) => y.s - x.s).slice(0, limit).map((x) => x.a);
 }

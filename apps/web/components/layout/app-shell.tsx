@@ -2,12 +2,12 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { createContext, useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import * as DM from "@radix-ui/react-dropdown-menu";
 import { Bell, Check, ChevronDown, ChevronsLeft, ChevronsRight, LogOut, Menu, Plus, Search, ShieldCheck, UserRound } from "lucide-react";
 import type { Permission } from "@scc/shared/permissions";
 import { matchCommands } from "@/lib/command-actions";
-import { MOBILE_PRIMARY, NAV_GROUPS, NAV_ITEMS, itemsOfGroup, type NavGroupKey, type NavItem, type NavSection } from "@/lib/navigation";
+import { MOBILE_PRIMARY, NAV_GROUPS, NAV_ITEMS, itemsOfGroup, moduleMatches, type NavGroupKey, type NavItem, type NavSection } from "@/lib/navigation";
 import { useI18n } from "@/lib/i18n/client";
 import { cn, initials } from "@/lib/utils";
 import { BrandLockup, BrandMark } from "./brand";
@@ -36,8 +36,9 @@ export interface ShellProps {
   children: ReactNode;
 }
 
-/** the menu groups with their headings (core, AI & agents, growth, operations) */
-const GROUPS: { key: NavGroupKey; label: "nav.sectionCore" | "nav.sectionGrowth" | "nav.sectionOps" | "nav.sectionAi" }[] = NAV_GROUPS.map((key) => ({ key, label: key === "core" ? "nav.sectionCore" : key === "growth" ? "nav.sectionGrowth" : key === "ops" ? "nav.sectionOps" : "nav.sectionAi" }));
+/** the menu groups with their headings (core, AI & agents, growth, operations, system & settings) */
+const GROUP_LABEL = { core: "nav.sectionCore", ai: "nav.sectionAi", growth: "nav.sectionGrowth", ops: "nav.sectionOps", system: "nav.sectionSystem" } as const;
+const GROUPS: { key: NavGroupKey; label: (typeof GROUP_LABEL)[NavGroupKey] }[] = NAV_GROUPS.map((key) => ({ key, label: GROUP_LABEL[key] }));
 const SECTIONS: { key: NavSection; label: "nav.sectionCore" | "nav.sectionGrowth" | "nav.sectionOps" }[] = [
   { key: "core", label: "nav.sectionCore" },
   { key: "growth", label: "nav.sectionGrowth" },
@@ -119,7 +120,7 @@ function NavLink({ item, collapsed, onNavigate }: { item: NavItem; collapsed?: b
         collapsed && "justify-center px-0",
       )}
     >
-      {active ? <span className="absolute inset-y-2 start-0 w-[3px] rounded-full bg-accent" aria-hidden /> : null}
+      {active ? <span className="nav-active-bar absolute inset-y-2 start-0 w-[3px] rounded-full bg-accent" aria-hidden /> : null}
       <LinkPending />
       <span className={cn("nav-icon-tile relative grid h-7 w-7 shrink-0 place-items-center rounded-lg transition", active ? "bg-accent/15" : "group-hover:bg-surface")}>
         <Icon className={cn("h-[18px] w-[18px] shrink-0", active ? "text-accent" : "text-subtle group-hover:text-muted")} />
@@ -149,6 +150,13 @@ function NavList({ permissions, collapsed, onNavigate, isPlatformAdmin }: { perm
   const pathname = usePathname();
   const items = useVisibleItems(permissions, isPlatformAdmin);
   const folded = new Set(useSyncExternalStore(subscribeGroups, readGroups, () => "").split(",").filter(Boolean));
+  // upgrade: the sidebar scrolls the open screen's item into view (a long menu on a short laptop screen)
+  useEffect(() => {
+    const el = document.querySelector<HTMLElement>("aside nav [aria-current='page']");
+    if (!el) return;
+    const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    el.scrollIntoView({ block: "nearest", behavior: calm ? "auto" : "smooth" });
+  }, [pathname]);
   return (
     <nav className="space-y-4" aria-label={t("nav.menu")}>
       {GROUPS.filter((s) => itemsOfGroup(items, s.key).length).map((s) => {
@@ -176,13 +184,14 @@ function NavList({ permissions, collapsed, onNavigate, isPlatformAdmin }: { perm
             ) : (
               <div className="mx-auto mb-2 h-px w-6 bg-line" />
             )}
-            {open ? (
-              <div id={id} className="space-y-0.5">
+            {/* upgrade: folding is animated (height eases open / closed) and a folded group is inert — no focus, no tab stops */}
+            <div id={id} className="nav-fold" data-open={open} inert={!open}>
+              <div className="nav-fold-inner space-y-0.5">
                 {list.map((i) => (
                   <NavLink key={i.key} item={i} collapsed={collapsed} onNavigate={onNavigate} />
                 ))}
               </div>
-            ) : null}
+            </div>
           </div>
         );
       })}
@@ -199,19 +208,20 @@ function NavGrid({ permissions, onNavigate, isPlatformAdmin }: { permissions: Pe
   // menu design: find a module by typing its name; the last opened modules on top
   const [filter, setFilter] = useState("");
   const f = filter.trim().toLowerCase();
-  const items = f ? all.filter((i) => t(i.label).toLowerCase().includes(f) || i.key.includes(f)) : all;
+  // upgrade: language-aware finder — name, key and everyday synonyms (he / en / ar), tolerant of small typos
+  const items = f ? all.filter((i) => moduleMatches(filter, t(i.label), i.key)) : all;
   const recent = useSyncExternalStore(subscribeGroups, readRecent, () => "")
     .split(",")
     .map((k) => all.find((i) => i.key === k))
     .filter((i): i is NavItem => Boolean(i))
     .slice(0, 4);
-  const tile = (i: NavItem) => {
+  const tile = (i: NavItem, idx = 0) => {
     const Icon = NAV_ICONS[i.key]!;
     const href = `/${locale}/${i.key}`;
     const active = pathname === href || pathname.startsWith(`${href}/`);
     const n = counts[i.key] ?? 0;
     return (
-      <Link key={i.key} href={href} onClick={onNavigate} aria-current={active ? "page" : undefined} className="module-tile relative">
+      <Link key={i.key} href={href} onClick={onNavigate} aria-current={active ? "page" : undefined} className="module-tile tile-stagger relative" style={{ "--i": Math.min(idx, 11) } as CSSProperties}>
         <span className="module-icon relative">
           <Icon className="h-5 w-5" />
           {n > 0 ? (
@@ -369,13 +379,26 @@ function GlobalSearch({ className, permissions = [] }: { className?: string; per
   // wave 17: Ctrl+K quick actions
   const [focused, setFocused] = useState(false);
   const [active, setActive] = useState(0);
-  const actions = focused ? matchCommands(q, (k) => t(`cmd.${k}`), (p) => permissions.includes(p)) : [];
+  // upgrade: the modules opened last come first among equally good matches
+  const recent = useSyncExternalStore(subscribeGroups, readRecent, () => "").split(",").filter(Boolean);
+  const actions = focused ? matchCommands(q, (k) => t(`cmd.${k}`), (p) => permissions.includes(p), 6, recent) : [];
   const listId = `${className ? "gs-d" : "gs-m"}-actions`;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         document.getElementById("global-search")?.focus();
+        return;
+      }
+      // upgrade: "/" jumps to the search from anywhere (never while typing in a field)
+      const el = e.target as HTMLElement | null;
+      const typing = el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
+      if (e.key === "/" && !e.metaKey && !e.ctrlKey && !e.altKey && !typing) {
+        const box = document.getElementById("global-search");
+        if (box && box.offsetParent !== null) {
+          e.preventDefault();
+          box.focus();
+        }
       }
     };
     window.addEventListener("keydown", onKey);

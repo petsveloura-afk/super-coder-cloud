@@ -48,7 +48,8 @@ const csp = [
 ].join("; ");
 
 // additive hardening: browser capabilities this platform never uses stay off for every page (and for any embedded script)
-const hardenedFeatures = "usb=(), serial=(), hid=(), bluetooth=(), midi=(), accelerometer=(), gyroscope=(), magnetometer=(), display-capture=()";
+// security upgrade: also opt out of ad-topics / cohort tracking and idle detection (never used by this platform)
+const hardenedFeatures = "usb=(), serial=(), hid=(), bluetooth=(), midi=(), accelerometer=(), gyroscope=(), magnetometer=(), display-capture=(), browsing-topics=(), interest-cohort=(), idle-detection=()";
 
 const securityHeaders = [
   { key: "Content-Security-Policy", value: csp },

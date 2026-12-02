@@ -43,6 +43,7 @@
     "health": "Mission Control",
     "aiTeam": "My AI team",
     "sectionAi": "AI & agents",
+    "sectionSystem": "System & settings",
     "findModule": "Find a module…",
     "recent": "Recently opened",
     "noModule": "No module with that name"

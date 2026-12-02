@@ -1226,3 +1226,28 @@ input[type="color"]::-webkit-color-swatch {
 @media (prefers-reduced-motion: reduce) {
   .skip-link { transition: none; }
 }
+
+/* menu motion upgrade (additive) — folding groups ease open / closed, the active marker springs in, the phone menu's tiles
+   rise one after another, the search results fade in. transform / opacity / grid-rows only (never the `translate` property,
+   which Tailwind v4 uses for centering); everything is off for prefers-reduced-motion. */
+@layer components {
+  /* a folded group collapses to zero height by animating its grid row (no measuring, no JavaScript) */
+  .nav-fold { display: grid; grid-template-rows: 1fr; }
+  .nav-fold[data-open="false"] { grid-template-rows: 0fr; opacity: 0; visibility: hidden; }
+  /* padding + negative margin keep focus rings and glows of the links inside the clipped area */
+  .nav-fold-inner { min-height: 0; overflow: hidden; padding: 4px; margin: -4px; }
+
+  .nav-active-bar { transform-origin: center; }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .nav-fold { transition: grid-template-rows var(--dur) var(--ease-out), opacity var(--dur) ease; }
+    /* hide from assistive tech / hit-testing only after the fold has finished closing */
+    .nav-fold[data-open="false"] { transition: grid-template-rows var(--dur) var(--ease-out), opacity var(--dur) ease, visibility 0s linear var(--dur); }
+    .nav-active-bar { animation: nav-bar-in 0.28s var(--ease-spring) backwards; }
+    .tile-stagger { animation: tile-in 0.32s var(--ease-out) backwards; animation-delay: calc(var(--i, 0) * 24ms); }
+    form[role="search"] ul[role="listbox"] { animation: ov-in 0.14s ease backwards; }
+    #global-search { transition: border-color var(--dur-fast) ease, box-shadow var(--dur-fast) ease; }
+  }
+  @keyframes nav-bar-in { from { transform: scaleY(0.2); opacity: 0; } }
+  @keyframes tile-in { from { opacity: 0; transform: translateY(6px) scale(0.96); } }
+}
