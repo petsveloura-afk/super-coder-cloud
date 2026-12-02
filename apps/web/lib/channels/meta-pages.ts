@@ -2,6 +2,7 @@ import "server-only";
 import { graphVersion } from "./meta";
 import type { ProviderResult } from "./providers";
 import { quickReplies, splitForMeta, type SocialPlatform } from "./meta-pages-core";
+import { DEVICE_SCOPES, classifyDevicePoll, deviceAppToken, parseDeviceStart, type DevicePoll, type DeviceStart } from "./meta-device-core";
 import { graphBaseFor, grantedPermissions, igIssueFromPermissions, isIgLoginToken } from "./ig-login-core";
 
 /**
@@ -68,6 +69,28 @@ export async function pagesFromLoginCode(code: string, redirectUri?: string): Pr
   // a long-lived user token → long-lived Page tokens (Business Login tokens usually already are)
   const ll = await g(`/oauth/access_token?${new URLSearchParams({ grant_type: "fb_exchange_token", client_id: process.env.META_APP_ID!, client_secret: process.env.META_APP_SECRET!, fb_exchange_token: userToken }).toString()}`);
   if (ll.ok && typeof ll.data.access_token === "string") userToken = ll.data.access_token;
+  return pagesFromUserToken(userToken);
+}
+
+/** A short-lived user token → a long-lived one (falls back to the same token when Meta declines). */
+export async function longLivedUserToken(userToken: string): Promise<string> {
+  if (!metaPagesConfigured()) return userToken;
+  const ll = await g(`/oauth/access_token?${new URLSearchParams({ grant_type: "fb_exchange_token", client_id: process.env.META_APP_ID!, client_secret: process.env.META_APP_SECRET!, fb_exchange_token: userToken }).toString()}`);
+  return ll.ok && typeof ll.data.access_token === "string" ? ll.data.access_token : userToken;
+}
+
+/** The Facebook profile that signed in (name + id) — shown as "connected profile" and kept with the connection. */
+export async function facebookProfileOf(userToken: string): Promise<{ id: string; name: string } | null> {
+  const r = await g(`/me?fields=id,name`, { token: userToken });
+  const d = r.data as { id?: string; name?: string };
+  return r.ok && d.id && /^\d{3,40}$/.test(d.id) ? { id: d.id, name: (d.name ?? "").slice(0, 160) } : null;
+}
+
+/**
+ * A Facebook USER token (from the popup code, or from device login by link / QR) → the Pages (with their own
+ * tokens) the business chose to share. Shared by every way of connecting; the behaviour is unchanged.
+ */
+export async function pagesFromUserToken(userToken: string): Promise<{ ok: boolean; error?: string; pages: MetaPage[] }> {
   // the Instagram account may come as instagram_business_account (linked in Business Settings) or as
   // connected_instagram_account (linked from the Page's own settings) — either one is the business's Instagram
   let pages = await g(`/me/accounts?fields=id,name,access_token,instagram_business_account%7Bid,username%7D,connected_instagram_account%7Bid,username%7D&limit=50`, { token: userToken });
@@ -87,6 +110,31 @@ export async function pagesFromLoginCode(code: string, redirectUri?: string): Pr
     for (const p of list) if (!p.instagram) p.igIssue = issue;
   }
   return { ok: true, pages: list };
+}
+
+/* ------------------------------------------------------------------ device login (link / QR) */
+
+
+/** Device login needs the app id + a client token (META_CLIENT_TOKEN) next to the Pages configuration. */
+export function metaDeviceConfigured(): boolean {
+  return metaPagesConfigured() && deviceAppToken(process.env.META_APP_ID, process.env.META_CLIENT_TOKEN) !== null;
+}
+
+/** Step 1 — asks Meta for a device code (shown as a QR + link; the person approves on a phone that is signed in). */
+export async function deviceLoginStart(): Promise<{ ok: true; start: DeviceStart } | { ok: false; error: string }> {
+  const at = deviceAppToken(process.env.META_APP_ID, process.env.META_CLIENT_TOKEN);
+  if (!at) return { ok: false, error: "not_configured" };
+  const r = await g(`/device/login`, { method: "POST", body: { access_token: at, scope: DEVICE_SCOPES.join(",") } });
+  const start = r.ok ? parseDeviceStart(r.data) : null;
+  return start ? { ok: true, start } : { ok: false, error: r.error ?? "device_start_failed" };
+}
+
+/** Step 2 — one poll: still waiting, approved (a user token comes back), declined or expired. */
+export async function deviceLoginPoll(code: string): Promise<DevicePoll> {
+  const at = deviceAppToken(process.env.META_APP_ID, process.env.META_CLIENT_TOKEN);
+  if (!at) return { state: "error", detail: "not_configured" };
+  const r = await g(`/device/login_status`, { method: "POST", body: { access_token: at, code } });
+  return classifyDevicePoll(r.data);
 }
 
 /** The app receives this Page's messages, echoes and comments. */

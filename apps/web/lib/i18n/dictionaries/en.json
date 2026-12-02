@@ -8179,5 +8179,32 @@
         "unknown": "No real-time message yet — if the app is Live, send a test message to the Page and check again"
       }
     }
+  },
+  "metaDevice": {
+    "title": "Connect Facebook by link or QR",
+    "body": "Scan with the phone that is already signed in to Facebook, approve, and this screen continues by itself. Works even when the popup is blocked.",
+    "start": "Connect by device link / QR",
+    "manage": "Manage connection: switch profile or Page",
+    "hint": "Scan a QR or open a link on your phone — no password typed here",
+    "starting": "Preparing your connection code…",
+    "step1": "Open the phone camera and scan the QR (or tap \"Open on this phone\").",
+    "step2": "Approve the profile and the Pages to connect on Facebook.",
+    "step3": "Come back here — the connection completes automatically.",
+    "qrAlt": "QR code to connect Facebook",
+    "codeLabel": "Connection code",
+    "expiresIn": "Code valid for {time} more",
+    "openHere": "Open on this phone",
+    "copyLink": "Copy link",
+    "copyCode": "Copy code",
+    "share": "Share link",
+    "waiting": "Waiting for approval on Facebook…",
+    "expired": "The code expired",
+    "declined": "Approval was cancelled on Facebook",
+    "restart": "New code",
+    "connectedAs": "Connected profile: {name}",
+    "done": "Connected",
+    "doneAs": "Connected — profile {name}",
+    "notConfigured": "Connect by link is not enabled on the platform yet (needs META_CLIENT_TOKEN and \"Login from Devices\" turned on in the Meta app).",
+    "privacy": "Approval happens on Facebook's own site. Your password never reaches us, and access is limited to the Pages you pick. For a personal profile we only receive the name and ID; posting is done through Pages."
   }
 }

@@ -138,7 +138,7 @@ export default async function IntegrationsPage({ params }: { params: Promise<{ l
       supabase.from("calendar_connections").select("provider, status").eq("organization_id", ctx.org.id).eq("user_id", ctx.userId).eq("provider", "google").maybeSingle(),
       canApi ? supabase.from("webhooks").select("id", { count: "exact", head: true }).eq("organization_id", ctx.org.id).or("description.ilike.Zapier%,description.ilike.Make%,description.ilike.REST hook%") : Promise.resolve({ count: 0 }),
     ]);
-    const { metaPagesPublicConfig } = await import("@/lib/channels/meta-pages");
+    const { metaPagesPublicConfig, metaDeviceConfigured } = await import("@/lib/channels/meta-pages");
     const { googleConfigured } = await import("@/lib/google/connect");
     const { shopifyConfigured } = await import("@/lib/stores/shopify");
     const shop = ints.shopify;
@@ -148,10 +148,12 @@ export default async function IntegrationsPage({ params }: { params: Promise<{ l
       canManage: canChannels,
       platformAdmin: ctx.isPlatformAdmin,
       metaPages: metaPagesPublicConfig(),
+      // connect by link / QR (Facebook Login for Devices) — an extra way, shown only when the platform has it set up
+      metaDevice: metaDeviceConfigured(),
       // round 16: how businesses connect Facebook + Instagram (platform admin's switch)
       metaMode: await import("@/lib/channels/meta-mode").then((m) => m.loadMetaMode()).catch(() => "platform" as const),
       metaWa: metaPublicConfig(),
-      facebook: { connected: Boolean(fb && fb.status !== "disabled"), label: fb?.config.page_name ?? fb?.name ?? null, error: fb?.status === "error" ? fb.last_error : fb?.last_error ?? null },
+      facebook: { connected: Boolean(fb && fb.status !== "disabled"), label: fb?.config.page_name ?? fb?.name ?? null, profile: fb?.config.fb_user_name ?? null, error: fb?.status === "error" ? fb.last_error : fb?.last_error ?? null },
       instagram: { connected: Boolean(ig && ig.status !== "disabled"), label: ig?.config.username ? `@${ig.config.username}` : null },
       // Instagram connected directly (no Facebook Page) — and why a Page came without Instagram
       igDirect: { configured: await import("@/lib/channels/ig-login").then((m) => m.igLoginConfigured()).catch(() => false), mode: ig?.config.mode ?? null, error: ig?.last_error ?? null, expires: ig?.config.token_expires ?? null, issue: fb && !ig ? (fb.config.ig_issue ?? "not_linked") : null, ...(ctx.isPlatformAdmin ? { setup: await import("@/lib/channels/ig-login-core").then((m) => ({ redirectUri: m.igRedirectUri({ META_IG_REDIRECT_URI: process.env.META_IG_REDIRECT_URI, NEXT_PUBLIC_APP_URL: process.env.NEXT_PUBLIC_APP_URL }, baseUrl), base: m.igRedirectUri({ META_IG_REDIRECT_URI: "", NEXT_PUBLIC_APP_URL: process.env.NEXT_PUBLIC_APP_URL }, baseUrl).replace(/\/api\/channels\/instagram\/oauth$/, ""), appIdTail: (process.env.META_IG_APP_ID ?? "").slice(-4), sameAsFacebook: Boolean(process.env.META_IG_APP_ID) && process.env.META_IG_APP_ID === process.env.META_APP_ID })) } : {}) },

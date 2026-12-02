@@ -10,6 +10,7 @@ import { ConfirmActionButton } from "@/components/ui/form-dialog";
 import { cn } from "@/lib/utils";
 import { waitForSignup } from "@/lib/channels/wa-signup-wait";
 import { chooseMetaPageAction, connectMetaPagesAction, disconnectMetaPagesAction, type MetaPageChoice } from "@/app/[locale]/(dashboard)/integrations/connect-actions";
+import { MetaDeviceConnect } from "./meta-device-connect";
 import { connectWhatsAppEmbeddedAction } from "@/app/[locale]/(dashboard)/integrations/actions";
 import { disconnectInstagramAction } from "@/app/[locale]/(dashboard)/integrations/instagram-actions";
 
@@ -23,8 +24,10 @@ export interface MarketProps {
   /** wave 20: only platform admins see tiles that still need the one-time platform setup */
   platformAdmin?: boolean;
   metaPages: { appId: string; configId: string; version: string } | null;
+  /** connect Facebook by link / QR is set up on the platform */
+  metaDevice?: boolean;
   metaWa: { appId: string; configId: string; version: string } | null;
-  facebook: { connected: boolean; label: string | null; error: string | null };
+  facebook: { connected: boolean; label: string | null; error: string | null; profile?: string | null };
   instagram: { connected: boolean; label: string | null };
   /** Instagram connected directly (Instagram Login): configured on the platform, how the current one is connected, its problem */
   /** round 16: how businesses connect Facebook + Instagram — the platform's one-click app, or their own app (guided) */
@@ -278,6 +281,7 @@ function MetaTile({ p }: { p: MarketProps }) {
           <AdminSetup what="meta" />
         )
       ) : null}
+      {p.canManage && p.metaDevice ? <MetaDeviceConnect connected={p.facebook.connected} pageLabel={p.facebook.label} instagramLabel={p.instagram.label} profile={p.facebook.profile} /> : null}
       {p.canManage && !p.facebook.connected && p.metaMode !== "own_app" ? (
         <a href="#meta-alt" className="block text-[12px] font-medium text-accent hover:underline" data-testid="meta-alt-link">
           {t("metaAlt.tileLink")}

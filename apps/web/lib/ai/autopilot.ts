@@ -40,6 +40,7 @@ import {
 } from "./intelligence";
 import { normalizeSchedule, nextOpenText, scheduleStatus } from "./schedule";
 import { proBrief } from "./brain-pro";
+import { reasoningBrief } from "./reasoning-core";
 import { agentActionsInstructions, memoryBlock, parseActionMarkers } from "./agent-actions-core";
 
 /**
@@ -570,6 +571,14 @@ async function handleInboundWithAICore(input: { conversationId: string; messageI
   } catch {
     /* never blocks the reply */
   }
+  // reasoning layer: exact arithmetic for the customer's numbers + what is already known / promised (never blocks the reply)
+  let reasoningSection = "";
+  try {
+    const rb = reasoningBrief({ text: lastIn, history });
+    if (rb) reasoningSection = `\n\n${rb}`;
+  } catch {
+    /* the brief is an extra — never blocks the reply */
+  }
   // wave 7 — business profile, goal, sales method and tools (lead capture, buttons, share-phone)
   const system = `${baseInstructions}\n\n${salesAgentInstructions({
     profile: (agent.profile as AgentProfile | null) ?? null,
@@ -577,7 +586,7 @@ async function handleInboundWithAICore(input: { conversationId: string; messageI
     channel: ch,
     leadKnown: conv.lead_score ? { score: conv.lead_score as string } : null,
     locale,
-  })}\n\n${situationBrief({ analysis, state, channel: ch, hours: hoursContext })}\n\n${proBrief({ text: lastIn, history })}${psychologySection}\n\n${actionsSection}\n\n${salesSection}${socialSection}${openerLine}${resumedUnattended ? `\n\n${(await import("./autopilot-heal")).resumedNote(replyLocale)}` : ""}${flowHint ? `\n\n${flowHint}` : ""}`;
+  })}\n\n${situationBrief({ analysis, state, channel: ch, hours: hoursContext })}\n\n${proBrief({ text: lastIn, history })}${psychologySection}${reasoningSection}\n\n${actionsSection}\n\n${salesSection}${socialSection}${openerLine}${resumedUnattended ? `\n\n${(await import("./autopilot-heal")).resumedNote(replyLocale)}` : ""}${flowHint ? `\n\n${flowHint}` : ""}`;
   void typingIndicator(orgId, ch, conv.external_id as string); // speed upgrade: never waited for (the typing loop already runs)
   // wave 16: help-center answers (knowledge base) for this question
   let kb = "";

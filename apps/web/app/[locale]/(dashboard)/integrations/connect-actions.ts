@@ -45,11 +45,14 @@ export async function chooseMetaPageAction(input: { locale: string; sealed: stri
   const { openSecrets } = await import("@/lib/channels/secrets");
   let pages: { id: string; name: string; token: string; instagram: { id: string; username: string | null } | null }[] = [];
   let ownApp = "";
+  let profile: { id: string; name: string; via?: string } | null = null;
   try {
     const box = openSecrets(input.sealed);
     if (box.org !== ctx.org.id || Date.now() - Number(box.at) > 10 * 60_000) return { error: "integrations.meta.expired" };
     pages = JSON.parse(box.pages ?? "[]");
     ownApp = box.own_app ?? "";
+    // connected by link / QR: the Facebook profile that approved travels sealed with the Pages
+    if (/^\d{3,40}$/.test(box.profile_id ?? "")) profile = { id: box.profile_id!, name: (box.profile_name ?? "").slice(0, 160), via: "device" };
   } catch {
     return { error: "integrations.meta.expired" };
   }
@@ -64,10 +67,10 @@ export async function chooseMetaPageAction(input: { locale: string; sealed: stri
     revalidatePath(`/${locale}/inbox`);
     return { ok: true, message: s.both ? "integrations.meta.connectedBoth" : "integrations.meta.connectedPage", messageParams: { page: page.name, ig: page.instagram?.username ?? "" } };
   }
-  return savePage(locale, ctx.org.id, ctx.userId, page);
+  return savePage(locale, ctx.org.id, ctx.userId, page, profile);
 }
 
-async function savePage<T = undefined>(locale: string, orgId: string, userId: string, page: { id: string; name: string; token: string; instagram: { id: string; username: string | null } | null; igIssue?: string }): Promise<ActionState<T>> {
+async function savePage<T = undefined>(locale: string, orgId: string, userId: string, page: { id: string; name: string; token: string; instagram: { id: string; username: string | null } | null; igIssue?: string }, profile?: { id: string; name: string; via?: string } | null): Promise<ActionState<T>> {
   const { sealSecrets } = await import("@/lib/channels/secrets");
   const { subscribePage } = await import("@/lib/channels/meta-pages");
   const sub = await subscribePage(page.id, page.token);
@@ -80,7 +83,7 @@ async function savePage<T = undefined>(locale: string, orgId: string, userId: st
       : supabase.from("channel_accounts").insert({ ...row, organization_id: orgId, kind, created_by: userId });
   };
   // a Page without Instagram remembers why, so the integrations screen can show the exact fix (or the direct Instagram sign-in)
-  const m = await upsert("messenger", { page_id: page.id, page_name: page.name, mode: "business_login", ...(page.instagram ? {} : { ig_issue: page.igIssue ?? "not_linked" }) }, page.name || "Messenger");
+  const m = await upsert("messenger", { page_id: page.id, page_name: page.name, mode: "business_login", ...(profile?.id ? { fb_user_id: profile.id, fb_user_name: profile.name, ...(profile.via ? { via: profile.via } : {}) } : {}), ...(page.instagram ? {} : { ig_issue: page.igIssue ?? "not_linked" }) }, page.name || "Messenger");
   if (m.error) return { error: dbErrorKey(m.error) };
   // an Instagram account the business connected DIRECTLY (Instagram Login) is its own choice — the Facebook flow never replaces it
   const { data: direct } = await supabase.from("channel_accounts").select("id, config").eq("organization_id", orgId).eq("kind", "instagram").maybeSingle();
@@ -118,4 +121,81 @@ export async function disconnectMetaPagesAction(fd: FormData): Promise<ActionSta
   }
   revalidatePath(`/${locale}/integrations`);
   return { ok: true, message: "integrations.channels.disconnected" };
+}
+
+/* ------------------------------------------------------------------ connect by link / QR (Facebook Login for Devices) */
+
+export interface MetaDeviceStart {
+  /** "ABCD-1234" */
+  userCode: string;
+  /** the link the QR encodes (Facebook's device page with the code filled in) */
+  link: string;
+  /** the plain device page, for typing the code by hand */
+  page: string;
+  /** when the code stops working (ms since epoch) */
+  expiresAt: number;
+  /** seconds between polls */
+  interval: number;
+  /** the encrypted device code — comes back with every poll, never readable in the browser */
+  sealed: string;
+}
+
+export type MetaDevicePoll = {
+  state: "pending" | "slow" | "expired" | "declined" | "connected" | "choose";
+  choose?: MetaPageChoice[];
+  sealed?: string;
+  profile?: string;
+};
+
+/** Starts a device login: returns the code, the link and the data for the QR. */
+export async function startMetaDeviceLoginAction(input: { locale: string }): Promise<ActionState<MetaDeviceStart>> {
+  const locale = loc(input.locale);
+  const ctx = await getOrgContext(locale);
+  if (!ctx.can("integrations.manage")) return { error: "errors.forbidden" };
+  const { encryptionReady, sealSecrets } = await import("@/lib/channels/secrets");
+  if (!encryptionReady()) return { error: "integrations.channels.encryptionMissing" };
+  const { metaDeviceConfigured, deviceLoginStart } = await import("@/lib/channels/meta-pages");
+  if (!metaDeviceConfigured()) return { error: "metaDevice.notConfigured" };
+  const { deviceQrTarget, prettyUserCode } = await import("@/lib/channels/meta-device-core");
+  const r = await deviceLoginStart();
+  if (!r.ok) return { error: "integrations.meta.failed", messageParams: { detail: r.error } };
+  const expiresAt = Date.now() + r.start.expiresIn * 1000;
+  const sealed = sealSecrets({ code: r.start.code, org: ctx.org.id, exp: String(expiresAt), kind: "device" });
+  return { ok: true, data: { userCode: prettyUserCode(r.start.userCode), link: deviceQrTarget(r.start), page: r.start.verificationUri, expiresAt, interval: r.start.interval, sealed } };
+}
+
+/** One poll of a device login. Once the person approves on the phone, the Pages are opened (and saved) on the server. */
+export async function pollMetaDeviceLoginAction(input: { locale: string; sealed: string }): Promise<ActionState<MetaDevicePoll>> {
+  const locale = loc(input.locale);
+  const ctx = await getOrgContext(locale);
+  if (!ctx.can("integrations.manage")) return { error: "errors.forbidden" };
+  const { encryptionReady, openSecrets, sealSecrets } = await import("@/lib/channels/secrets");
+  if (!encryptionReady()) return { error: "integrations.channels.encryptionMissing" };
+  let code = "";
+  try {
+    const box = openSecrets(input.sealed);
+    if (box.kind !== "device" || box.org !== ctx.org.id) return { error: "integrations.meta.expired" };
+    if (Date.now() > Number(box.exp)) return { ok: true, data: { state: "expired" } };
+    code = box.code ?? "";
+  } catch {
+    return { error: "integrations.meta.expired" };
+  }
+  const { deviceLoginPoll, longLivedUserToken, facebookProfileOf, pagesFromUserToken } = await import("@/lib/channels/meta-pages");
+  const poll = await deviceLoginPoll(code);
+  if (poll.state === "pending" || poll.state === "slow" || poll.state === "expired" || poll.state === "declined") return { ok: true, data: { state: poll.state } };
+  if (poll.state === "error") return { error: "integrations.meta.failed", messageParams: { detail: poll.detail } };
+  // approved: user token → the profile + the Pages it shares
+  const userToken = await longLivedUserToken(poll.token);
+  const [profile, r] = await Promise.all([facebookProfileOf(userToken), pagesFromUserToken(userToken)]);
+  if (!r.ok) return { error: "integrations.meta.failed", messageParams: { detail: r.error ?? "" } };
+  if (!r.pages.length) return { error: "integrations.meta.noPages" };
+  const prof = profile ? { ...profile, via: "device" } : null;
+  if (r.pages.length === 1) {
+    const saved = await savePage<MetaDevicePoll>(loc(input.locale), ctx.org.id, ctx.userId, r.pages[0]!, prof);
+    if (saved.error) return saved;
+    return { ok: true, message: saved.message, messageParams: saved.messageParams, data: { state: "connected", profile: profile?.name ?? "" } };
+  }
+  const pages = r.pages.slice(0, 8);
+  const sealed = sealSecrets({ pages: JSON.stringify(pages), at: String(Date.now()), org: ctx.org.id, ...(profile ? { profile_id: profile.id, profile_name: profile.name } : {}) });
+  return { ok: true, data: { state: "choose", sealed, profile: profile?.name ?? "", choose: pages.map((p) => ({ id: p.id, name: p.name, instagram: p.instagram?.username ?? (p.instagram ? "Instagram" : null) })) } };
 }
