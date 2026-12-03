@@ -44,7 +44,7 @@ d("wave 45 social_assets (real Postgres)", () => {
     expect(rows[0]!.n).toBeGreaterThanOrEqual(1);
   });
 
-  it("social_posts still only allows facebook / instagram (the platforms constraint is untouched)", async () => {
-    await expect(db.as(owner, (q) => q(`insert into social_posts (organization_id, platforms, body) values ($1, array['tiktok'], 'x')`, [org]))).rejects.toThrow();
+  it("social_posts still rejects unknown platforms (round 3 widened the list to facebook, instagram, tiktok, youtube)", async () => {
+    await expect(db.as(owner, (q) => q(`insert into social_posts (organization_id, platforms, body) values ($1, array['myspace'], 'x')`, [org]))).rejects.toThrow();
   });
 });

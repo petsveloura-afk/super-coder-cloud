@@ -68,7 +68,7 @@ d("wave 19 (real Postgres)", () => {
     const first = await db.q<{ id: string }>(`select id from public.claim_due_social_posts(10)`);
     expect(first).toHaveLength(1);
     expect(await db.q(`select id from public.claim_due_social_posts(10)`)).toHaveLength(0);
-    await expect(db.as(owner, (q) => q(`insert into social_posts (organization_id, platforms, body) values ($1, array['tiktok'], 'x')`, [org]))).rejects.toThrow();
+    await expect(db.as(owner, (q) => q(`insert into social_posts (organization_id, platforms, body) values ($1, array['myspace'], 'x')`, [org]))).rejects.toThrow();
   });
 
   it("store orders: contact matched/created, customer status, order.created once, carts recovered", async () => {
