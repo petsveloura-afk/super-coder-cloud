@@ -1,6 +1,7 @@
 import "server-only";
 import { NextResponse, type NextRequest } from "next/server";
 import { randomBytes, timingSafeEqual } from "node:crypto";
+import type { Permission } from "@scc/shared/permissions";
 import { publicBase } from "@/lib/env";
 import { isLocale } from "@/lib/i18n/config";
 import { encryptionReady } from "@/lib/channels/secrets";
@@ -29,7 +30,7 @@ function finish(request: NextRequest, locale: string, platform: VideoPlatform, s
   return res;
 }
 
-export async function startVideoOAuth(request: NextRequest, platform: VideoPlatform, ctx: { org: { id: string }; can: (p: string) => boolean }): Promise<NextResponse> {
+export async function startVideoOAuth(request: NextRequest, platform: VideoPlatform, ctx: { org: { id: string }; can: (p: Permission) => boolean }): Promise<NextResponse> {
   const l = request.nextUrl.searchParams.get("locale");
   const locale = isLocale(l) ? l : "he";
   if (!ctx.can("integrations.manage")) return finish(request, locale, platform, "forbidden");
@@ -53,7 +54,7 @@ export async function startVideoOAuth(request: NextRequest, platform: VideoPlatf
   return res;
 }
 
-export async function finishVideoOAuth(request: NextRequest, platform: VideoPlatform, ctx: { org: { id: string; name?: string }; userId: string; can: (p: string) => boolean }): Promise<NextResponse> {
+export async function finishVideoOAuth(request: NextRequest, platform: VideoPlatform, ctx: { org: { id: string; name?: string }; userId: string; can: (p: Permission) => boolean }): Promise<NextResponse> {
   const cookie = request.cookies.get(COOKIE)?.value ?? "";
   const [state = "", cp = "", cl = "", orgId = "", source = "own"] = cookie.split(".");
   const locale = isLocale(cl) ? cl : "he";
