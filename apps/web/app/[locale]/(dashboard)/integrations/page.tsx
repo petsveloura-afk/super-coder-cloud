@@ -143,6 +143,31 @@ export default async function IntegrationsPage({ params }: { params: Promise<{ l
     const { shopifyConfigured } = await import("@/lib/stores/shopify");
     const shop = ints.shopify;
     const woo = ints.woocommerce;
+    // round 3: YouTube / TikTok connection state (keys saved? connected? who owns the app?) — secrets never leave the server
+    let video: MarketProps["video"] = undefined;
+    if (process.env.SUPABASE_SERVICE_ROLE_KEY) {
+      try {
+        const { loadVideoAccount, resolvePlatformModel } = await import("@/lib/social/video-accounts");
+        const { videoRedirectUri } = await import("@/lib/social/video-platforms-core");
+        const one = async (pf: "youtube" | "tiktok") => {
+          const [m, acc] = await Promise.all([resolvePlatformModel(pf), loadVideoAccount(ctx.org.id, pf).catch(() => null)]);
+          const handle = acc?.config.handle ? ` (@${acc.config.handle.replace(/^@/, "")})` : "";
+          return {
+            model: m.model,
+            hasKeys: m.model === "central" || Boolean(acc?.secrets.client_id && acc?.secrets.client_secret),
+            connected: Boolean(acc && acc.status === "active" && acc.secrets.refresh_token),
+            label: acc?.config.channel_title ? `${acc.config.channel_title}${handle}` : null,
+            error: acc?.status === "error" ? "reconnect_required" : null,
+            audited: acc?.config.app === "central" ? m.app.audited : acc?.config.audited === "1",
+            redirectUri: videoRedirectUri(baseUrl, pf),
+          };
+        };
+        const [youtube, tiktok] = await Promise.all([one("youtube"), one("tiktok")]);
+        video = { youtube, tiktok };
+      } catch {
+        video = undefined;
+      }
+    }
     market = {
       appUrl: baseUrl,
       canManage: canChannels,
@@ -162,6 +187,7 @@ export default async function IntegrationsPage({ params }: { params: Promise<{ l
       shopify: { configured: shopifyConfigured(), connected: Boolean(shop && shop.status === "active"), shop: (shop?.config as { shop?: string } | undefined)?.shop ?? null, error: shop?.last_error ?? null, orders30: shopStats.orders, revenue30: shopStats.revenue },
       woo: { connected: Boolean(woo && woo.status === "active" && (woo.config as { state?: string }).state === "connected"), origin: (woo?.config as { origin?: string } | undefined)?.origin ?? null, pending: woo?.status === "pending", error: woo?.last_error ?? null },
       zapier: { hooks: hookCount ?? 0, apiAccess: hasApiAccess },
+      video,
       others: [
         { key: "conversions", connected: Boolean(ints.meta_capi || ints.ga4 || ints.tiktok) },
         { key: "invoicing", connected: Boolean(ints.morning || ints.icount) },

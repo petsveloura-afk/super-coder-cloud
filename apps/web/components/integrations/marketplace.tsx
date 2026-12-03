@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Calendar, Camera, CheckCircle2, CircleDashed, Copy, ExternalLink, Mail, MessageCircle, MessagesSquare, Search, ShoppingBag, ShoppingCart, Star, TriangleAlert, Workflow, Zap, type LucideIcon } from "lucide-react";
+import { Calendar, Camera, CheckCircle2, CircleDashed, Clapperboard, Copy, ExternalLink, Mail, MessageCircle, MessagesSquare, PlayCircle, Search, ShoppingBag, ShoppingCart, Star, TriangleAlert, Workflow, Zap, type LucideIcon } from "lucide-react";
 import { toast } from "sonner";
 import { useI18n } from "@/lib/i18n/client";
 import { Badge, Button, Input } from "@/components/ui/primitives";
@@ -13,6 +13,7 @@ import { chooseMetaPageAction, connectMetaPagesAction, disconnectMetaPagesAction
 import { MetaDeviceConnect } from "./meta-device-connect";
 import { connectWhatsAppEmbeddedAction } from "@/app/[locale]/(dashboard)/integrations/actions";
 import { disconnectInstagramAction } from "@/app/[locale]/(dashboard)/integrations/instagram-actions";
+import { disconnectVideoFormAction, saveVideoOwnAppAction } from "@/app/[locale]/(dashboard)/integrations/video-actions";
 
 /**
  * Wave 19 — the integrations marketplace: every connection by category, each in as few steps as
@@ -38,7 +39,20 @@ export interface MarketProps {
   shopify: { configured: boolean; connected: boolean; shop: string | null; error: string | null; orders30: number; revenue30: number };
   woo: { connected: boolean; origin: string | null; pending: boolean; error: string | null };
   zapier: { hooks: number; apiAccess: boolean };
+  /** round 3: YouTube / TikTok — who owns the app keys, whether they are saved, and the connection state */
+  video?: Record<"youtube" | "tiktok", VideoTileState>;
   others: { key: string; connected: boolean }[];
+}
+
+export interface VideoTileState {
+  /** central = the platform admin's app (one click), per_user = the business's own keys, off = switched off by the admin */
+  model: "central" | "per_user" | "off";
+  hasKeys: boolean;
+  connected: boolean;
+  label: string | null;
+  error: string | null;
+  audited: boolean;
+  redirectUri: string;
 }
 
 type Cat = "all" | "social" | "google" | "stores" | "automation" | "more";
@@ -379,6 +393,98 @@ function InstagramTile({ p }: { p: MarketProps }) {
   );
 }
 
+/* ----------------------------------------------------------- YouTube / TikTok (round 3 backend, connection screen) */
+function VideoTile({ p, platform }: { p: MarketProps; platform: "youtube" | "tiktok" }) {
+  const { t, locale } = useI18n();
+  const router = useRouter();
+  const v = p.video?.[platform];
+  const [clientId, setClientId] = useState("");
+  const [clientSecret, setClientSecret] = useState("");
+  const [audited, setAudited] = useState(Boolean(v?.audited));
+  const [saving, setSaving] = useState(false);
+  if (!v) return null;
+  const yt = platform === "youtube";
+  const startUrl = `/api/oauth/${platform}/start?locale=${locale}`;
+  const needsReconnect = v.error === "reconnect_required";
+  async function save() {
+    setSaving(true);
+    try {
+      const r = await saveVideoOwnAppAction({ locale, platform, clientId, clientSecret, audited });
+      if (r.error) toast.error(t(r.error));
+      else {
+        toast.success(t("market.video.keysToast"));
+        setClientSecret("");
+        router.refresh();
+      }
+    } finally {
+      setSaving(false);
+    }
+  }
+  const brand = "inline-flex h-9 items-center gap-2 rounded-xl px-3.5 text-[13px] font-semibold text-white shadow-sm transition hover:opacity-95";
+  return (
+    <Tile
+      id={platform}
+      icon={yt ? PlayCircle : Clapperboard}
+      title={t(`market.video.${platform}.title`)}
+      body={t(`market.video.${platform}.body`)}
+      gradient={yt ? "from-red-500/15 to-transparent" : "from-cyan-400/15 via-pink-500/10 to-transparent"}
+      state={<State on={v.connected} error={v.connected ? v.error : null} />}
+      steps={t(v.model === "central" ? "market.oneClick" : "market.video.steps")}
+    >
+      {v.connected ? (
+        <div className="space-y-1 text-[13px]" data-testid={`${platform}-status`}>
+          <p className="font-medium" dir="auto">{v.label ?? t(`market.video.${platform}.title`)}</p>
+          {!v.audited ? <p className="text-[12px] text-muted">{t("market.video.unauditedNote")}</p> : null}
+        </div>
+      ) : null}
+      {needsReconnect ? <p className="rounded-lg bg-danger/10 px-2 py-1 text-[12px] text-danger">{t("market.video.reconnectNeeded")}</p> : null}
+      {v.model === "off" ? <p className="text-[12.5px] text-muted">{t("market.video.offNote")}</p> : null}
+      {p.canManage && v.model === "per_user" ? (
+        <details className="rounded-2xl border border-dashed border-line-strong p-3 text-[12.5px]" open={!v.hasKeys} data-testid={`${platform}-keys`}>
+          <summary className="cursor-pointer font-semibold">{t("market.video.keysTitle")}</summary>
+          <div className="mt-2 space-y-2">
+            {v.hasKeys ? <p className="text-muted">{t("market.video.keysSaved")}</p> : null}
+            <p className="text-muted">{t("market.video.redirectLabel")}</p>
+            <CopyLine value={v.redirectUri} />
+            <a href={yt ? "https://console.cloud.google.com/apis/credentials" : "https://developers.tiktok.com/apps"} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 font-medium text-accent hover:underline">
+              <ExternalLink className="h-3.5 w-3.5" /> {t(yt ? "market.video.openYoutubePortal" : "market.video.openTiktokPortal")}
+            </a>
+            <Input dir="ltr" value={clientId} onChange={(e) => setClientId(e.target.value)} placeholder={t(yt ? "market.video.clientIdYoutube" : "market.video.clientIdTiktok")} aria-label={t(yt ? "market.video.clientIdYoutube" : "market.video.clientIdTiktok")} autoComplete="off" />
+            <Input dir="ltr" type="password" value={clientSecret} onChange={(e) => setClientSecret(e.target.value)} placeholder={v.hasKeys ? t("market.video.secretPlaceholder") : t("market.video.clientSecret")} aria-label={t("market.video.clientSecret")} autoComplete="new-password" />
+            <label className="flex items-start gap-2">
+              <input type="checkbox" checked={audited} onChange={(e) => setAudited(e.target.checked)} className="mt-0.5" />
+              <span>
+                <span className="block font-medium">{t("market.video.audited")}</span>
+                <span className="block text-[11.5px] text-subtle">{t("market.video.auditedHint")}</span>
+              </span>
+            </label>
+            <Button size="sm" onClick={save} loading={saving} disabled={clientId.trim().length < 8 || clientSecret.trim().length < 8}>
+              {t("market.video.saveKeys")}
+            </Button>
+          </div>
+        </details>
+      ) : null}
+      {p.canManage && v.model !== "off" ? (
+        <div className="flex flex-wrap gap-2">
+          {v.model === "central" || v.hasKeys ? (
+            <a href={startUrl} className={cn(brand, yt ? "bg-gradient-to-r from-red-600 to-red-500" : "bg-gradient-to-r from-neutral-900 via-pink-600 to-cyan-500")} data-testid={`${platform}-connect`}>
+              {yt ? <PlayCircle className="h-4 w-4" /> : <Clapperboard className="h-4 w-4" />} {t(v.connected || needsReconnect ? "market.video.reconnect" : "market.video.connect")}
+            </a>
+          ) : (
+            <p className="text-[12.5px] text-muted">{t("market.video.needKeys")}</p>
+          )}
+          {v.connected ? <ConfirmActionButton action={disconnectVideoFormAction} fields={{ locale, platform }} size="sm" variant="ghost" label={t("market.video.disconnect")} confirm={t("market.video.confirmDisconnect")} /> : null}
+        </div>
+      ) : null}
+      {v.connected ? (
+        <a href={`/${locale}/social`} className="block text-[12px] font-medium text-accent hover:underline">
+          {t("market.video.commentsLink")}
+        </a>
+      ) : null}
+    </Tile>
+  );
+}
+
 /* ----------------------------------------------------------- WhatsApp Business app (same number) */
 function WhatsAppAppTile({ p }: { p: MarketProps }) {
   const { t, locale } = useI18n();
@@ -694,13 +800,18 @@ export function IntegrationsMarketplace(p: MarketProps) {
     // Instagram connected directly comes back with ?ig=
     const ig = sp.get("ig");
     if (ig) (ig === "connected" ? toast.success : toast.error)(ig === "connected" ? t("integrations.ig.connected", { ig: sp.get("username") ?? "" }) : t(`market.result.${ig}`, { detail }));
-    if (g || s || m || ig) router.replace(`/${locale}/integrations#marketplace`, { scroll: false });
+    // YouTube / TikTok come back with ?video=<status>&platform=<p>
+    const vd = sp.get("video");
+    if (vd) (vd === "connected" ? toast.success : vd === "cancelled" ? toast : toast.error)(t(`market.video.result.${["connected", "cancelled", "failed", "forbidden", "off", "needs_app"].includes(vd) ? vd : "failed"}`, { detail }));
+    if (g || s || m || ig || vd) router.replace(`/${locale}/integrations#marketplace`, { scroll: false });
   }, [sp, t, router, locale]);
   const tiles = useMemo(
     () =>
       [
         { cat: "social" as const, key: "meta", words: "facebook instagram messenger פייסבוק אינסטגרם מסנג'ר", el: <MetaTile key="meta" p={p} /> },
         { cat: "social" as const, key: "instagram", words: "instagram direct dm אינסטגרם דיירקט", el: <InstagramTile key="instagram" p={p} /> },
+        { cat: "social" as const, key: "youtube", words: "youtube video channel shorts יוטיוב סרטונים ערוץ يوتيوب", el: <VideoTile key="youtube" p={p} platform="youtube" /> },
+        { cat: "social" as const, key: "tiktok", words: "tiktok video טיקטוק סרטונים تيك توك", el: <VideoTile key="tiktok" p={p} platform="tiktok" /> },
         { cat: "social" as const, key: "wa-app", words: "whatsapp business app וואטסאפ", el: <WhatsAppAppTile key="wa" p={p} /> },
         { cat: "google" as const, key: "google", words: "google calendar gmail reviews גוגל יומן ביקורות", el: <GoogleTile key="google" p={p} /> },
         { cat: "stores" as const, key: "shopify", words: "shopify store חנות שופיפיי", el: <ShopifyTile key="shopify" p={p} /> },

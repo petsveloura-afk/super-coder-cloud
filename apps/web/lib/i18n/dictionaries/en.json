@@ -6076,6 +6076,47 @@
       "setupDeletion": "Data deletion request URL:",
       "setupAppId": "The current META_IG_APP_ID ends with {tail} — it must be the Instagram app ID from that screen (not the Facebook App ID).",
       "setupSameId": "META_IG_APP_ID equals the Facebook META_APP_ID. Use the Instagram app ID and Instagram app secret from \"API setup with Instagram business login\"."
+    },
+    "video": {
+      "youtube": {
+        "title": "YouTube",
+        "body": "Uploads videos to your channel, pulls comments into the inbox and lets the agent reply. The marketing agent can post to YouTube too."
+      },
+      "tiktok": {
+        "title": "TikTok",
+        "body": "Publishes videos to your TikTok account. Comments reach the inbox only after TikTok has approved your app."
+      },
+      "steps": "One step: your app keys, then approve in your account",
+      "keysTitle": "Your app keys",
+      "clientIdYoutube": "Client ID",
+      "clientIdTiktok": "Client key",
+      "clientSecret": "Client secret",
+      "keysSaved": "Keys are already saved. Enter new ones to replace them.",
+      "secretPlaceholder": "Hidden for security",
+      "audited": "My app passed the platform’s audit",
+      "auditedHint": "Without the platform’s approval, videos are posted as private only. Tick this only once approval was granted.",
+      "saveKeys": "Save keys",
+      "keysToast": "Keys saved. You can connect now",
+      "redirectLabel": "Redirect URI to paste into your app:",
+      "openYoutubePortal": "Open Google Cloud Console",
+      "openTiktokPortal": "Open TikTok for Developers",
+      "connect": "Connect account",
+      "reconnect": "Reconnect",
+      "disconnect": "Disconnect",
+      "confirmDisconnect": "Disconnect this account? Publishing and comments will stop. Your app keys stay, so you can reconnect in one click.",
+      "needKeys": "Save your app keys first; the connect button appears afterwards.",
+      "offNote": "The platform admin has switched this connection off for now.",
+      "unauditedNote": "The app is not approved yet, so videos are posted as private until it is.",
+      "commentsLink": "Comments and publishing",
+      "reconnectNeeded": "The login expired. Please reconnect.",
+      "result": {
+        "connected": "Account connected",
+        "cancelled": "Connection cancelled",
+        "failed": "Connection failed: {detail}",
+        "forbidden": "You are not allowed to manage connections",
+        "off": "This connection is switched off for now",
+        "needs_app": "Save your app keys first"
+      }
     }
   },
   "guide": {

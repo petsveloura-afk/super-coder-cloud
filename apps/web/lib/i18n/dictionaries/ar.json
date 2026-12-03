@@ -6076,6 +6076,47 @@
       "setupDeletion": "Data deletion request URL:",
       "setupAppId": "قيمة META_IG_APP_ID الحالية تنتهي بـ {tail} — يجب أن تكون Instagram app ID من نفس الشاشة (وليس App ID الخاص بفيسبوك).",
       "setupSameId": "META_IG_APP_ID مطابق لـ META_APP_ID الخاص بفيسبوك. استخدموا Instagram app ID و Instagram app secret من شاشة API setup with Instagram business login."
+    },
+    "video": {
+      "youtube": {
+        "title": "YouTube",
+        "body": "يرفع الفيديوهات إلى قناتك ويجلب التعليقات إلى صندوق الوارد ويتيح للوكيل الرد عليها. ويمكن لوكيل التسويق النشر على يوتيوب أيضًا."
+      },
+      "tiktok": {
+        "title": "TikTok",
+        "body": "ينشر الفيديوهات على حساب تيك توك الخاص بك. تصل التعليقات إلى صندوق الوارد فقط بعد أن توافق تيك توك على تطبيقك."
+      },
+      "steps": "خطوة واحدة: مفاتيح التطبيق ثم الموافقة في حسابك",
+      "keysTitle": "مفاتيح تطبيقك",
+      "clientIdYoutube": "معرّف العميل (Client ID)",
+      "clientIdTiktok": "مفتاح العميل (Client key)",
+      "clientSecret": "سر العميل (Client secret)",
+      "keysSaved": "المفاتيح محفوظة بالفعل. أدخل مفاتيح جديدة لاستبدالها.",
+      "secretPlaceholder": "مخفي لأسباب أمنية",
+      "audited": "تطبيقي اجتاز مراجعة المنصة",
+      "auditedHint": "بدون موافقة المنصة تُنشر الفيديوهات كخاصة فقط. فعّل هذا الخيار بعد الحصول على الموافقة فقط.",
+      "saveKeys": "حفظ المفاتيح",
+      "keysToast": "تم حفظ المفاتيح. يمكنك الاتصال الآن",
+      "redirectLabel": "عنوان إعادة التوجيه (Redirect URI) لإلصاقه في تطبيقك:",
+      "openYoutubePortal": "فتح Google Cloud Console",
+      "openTiktokPortal": "فتح TikTok for Developers",
+      "connect": "ربط الحساب",
+      "reconnect": "إعادة الربط",
+      "disconnect": "فصل",
+      "confirmDisconnect": "فصل هذا الحساب؟ سيتوقف النشر والتعليقات. تبقى مفاتيح التطبيق ويمكنك إعادة الربط بنقرة واحدة.",
+      "needKeys": "احفظ مفاتيح التطبيق أولًا ثم يظهر زر الربط.",
+      "offNote": "قام مدير النظام بإيقاف هذا الربط حاليًا.",
+      "unauditedNote": "لم تتم الموافقة على التطبيق بعد، لذلك تُنشر الفيديوهات كخاصة حتى تتم الموافقة.",
+      "commentsLink": "التعليقات والنشر",
+      "reconnectNeeded": "انتهت صلاحية تسجيل الدخول. يرجى إعادة الربط.",
+      "result": {
+        "connected": "تم ربط الحساب",
+        "cancelled": "تم إلغاء الربط",
+        "failed": "فشل الربط: {detail}",
+        "forbidden": "ليست لديك صلاحية لإدارة الربط",
+        "off": "هذا الربط متوقف حاليًا",
+        "needs_app": "احفظ مفاتيح التطبيق أولًا"
+      }
     }
   },
   "guide": {

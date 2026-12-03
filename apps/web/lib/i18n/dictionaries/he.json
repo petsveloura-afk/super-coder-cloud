@@ -6076,6 +6076,47 @@
       "setupDeletion": "Data deletion request URL:",
       "setupAppId": "META_IG_APP_ID שמוגדר עכשיו מסתיים ב-{tail} — חייב להיות ה-Instagram app ID מאותו מסך (לא ה-App ID של פייסבוק).",
       "setupSameId": "META_IG_APP_ID זהה ל-META_APP_ID של פייסבוק. צריך את ה-Instagram app ID ואת ה-Instagram app secret ממסך API setup with Instagram business login."
+    },
+    "video": {
+      "youtube": {
+        "title": "YouTube",
+        "body": "מעלה סרטונים לערוץ שלך, מושך תגובות לתיבה והסוכן עונה עליהן. סוכן השיווק יכול לפרסם גם ליוטיוב."
+      },
+      "tiktok": {
+        "title": "TikTok",
+        "body": "מפרסם סרטונים לחשבון הטיקטוק שלך. תגובות מגיעות לתיבה רק אחרי שטיקטוק אישרה את האפליקציה שלך."
+      },
+      "steps": "שלב אחד: מפתחות האפליקציה, ואז אישור בחשבון",
+      "keysTitle": "מפתחות האפליקציה שלך",
+      "clientIdYoutube": "מזהה לקוח (Client ID)",
+      "clientIdTiktok": "מפתח לקוח (Client key)",
+      "clientSecret": "סוד לקוח (Client secret)",
+      "keysSaved": "המפתחות כבר שמורים. אפשר להזין חדשים כדי להחליף.",
+      "secretPlaceholder": "מוסתר לצורך אבטחה",
+      "audited": "האפליקציה שלי עברה אישור (audit) של הפלטפורמה",
+      "auditedHint": "בלי אישור הפלטפורמה, סרטונים מתפרסמים כפרטיים בלבד. סמנו רק אם האישור התקבל.",
+      "saveKeys": "לשמור מפתחות",
+      "keysToast": "המפתחות נשמרו. עכשיו אפשר להתחבר",
+      "redirectLabel": "כתובת ההפניה (Redirect URI) להדביק באפליקציה:",
+      "openYoutubePortal": "פתיחת Google Cloud Console",
+      "openTiktokPortal": "פתיחת TikTok for Developers",
+      "connect": "התחברות לחשבון",
+      "reconnect": "התחברות מחדש",
+      "disconnect": "ניתוק",
+      "confirmDisconnect": "לנתק את החשבון? הפרסום והתגובות יפסיקו. מפתחות האפליקציה נשארים ואפשר להתחבר שוב בלחיצה.",
+      "needKeys": "קודם שומרים את מפתחות האפליקציה, ואז מופיע כפתור ההתחברות.",
+      "offNote": "החיבור לפלטפורמה הזו כבוי כרגע על ידי מנהל המערכת.",
+      "unauditedNote": "האפליקציה עדיין לא אושרה, ולכן סרטונים יפורסמו כפרטיים עד לאישור.",
+      "commentsLink": "לתגובות ולפרסום",
+      "reconnectNeeded": "ההתחברות פגה. יש להתחבר מחדש.",
+      "result": {
+        "connected": "החשבון חובר בהצלחה",
+        "cancelled": "החיבור בוטל",
+        "failed": "החיבור נכשל: {detail}",
+        "forbidden": "אין לך הרשאה לנהל חיבורים",
+        "off": "החיבור לפלטפורמה הזו כבוי כרגע",
+        "needs_app": "קודם צריך לשמור את מפתחות האפליקציה"
+      }
     }
   },
   "guide": {

@@ -69,3 +69,11 @@ export async function disconnectVideoAction(input: { locale: string; platform: s
   revalidatePath(`/${locale}/integrations`);
   return { ok: true };
 }
+
+/** the same disconnect for the confirm button of the connection tiles (it submits a FormData); the caller is checked here too */
+export async function disconnectVideoFormAction(fd: FormData): Promise<ActionState> {
+  const locale = loc(String(fd.get("locale") ?? "he"));
+  const ctx = await getOrgContext(locale);
+  if (!ctx.can("integrations.manage")) return { error: "errors.forbidden" };
+  return disconnectVideoAction({ locale, platform: String(fd.get("platform") ?? "") });
+}
