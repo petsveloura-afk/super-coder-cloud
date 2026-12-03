@@ -52,7 +52,7 @@ const ARG_KEYS: Record<OpTool, string[]> = {
   book_meeting: ["title", "contact", "start", "duration_min", "location", "host"],
   schedule_message: ["contact", "text", "at"],
   draft_campaign: ["name", "channel", "body", "subject", "status", "tags"],
-  draft_post: ["body", "when", "platforms"],
+  draft_post: ["body", "when", "platforms", "image_url", "video_url"],
 };
 
 /** Arguments that must be present for the action to make sense. */
@@ -220,6 +220,8 @@ export interface OperatorContext {
   stages: string[];
   channels: string[];
   currency: string;
+  /** the business name — lets the model write a real post when the person only says "post something on TikTok" (optional, additive) */
+  business?: string;
 }
 
 const LANG: Record<OperatorContext["lang"], string> = { he: "Hebrew", en: "English", ar: "Arabic" };
@@ -245,11 +247,14 @@ export function operatorSystemPrompt(c: OperatorContext): string {
     "- book_meeting → title, contact, start(YYYY-MM-DDTHH:mm), duration_min, location, host(member name|me)",
     "- schedule_message → contact, text(the exact message to send the customer), at(YYYY-MM-DDTHH:mm; omit = in a few minutes)",
     "- draft_campaign → name, channel, body(the full message), subject(email only), status(audience: lead|qualified|customer|inactive), tags(comma separated)",
-    "- draft_post → body(the full social post), when(YYYY-MM-DDTHH:mm), platforms(facebook,instagram)",
+    "- draft_post → body(the full social post), when(YYYY-MM-DDTHH:mm), platforms(any of: facebook, instagram, tiktok, youtube — comma separated — or \"all\" for every connected network), image_url, video_url   (TikTok and YouTube are real publishing networks: \"post on TikTok\" / \"upload to YouTube\" / \"post everywhere\" is a draft_post with those platforms; they need a video, Instagram needs a picture or a video — a video can be added later, so still plan the action. If the person names no network use \"facebook\")",
+    c.business ? `The business is "${c.business}". When the person asks for a social post without giving its text, write a short, professional, ready-to-publish post for this business in the right language — never invent prices, discounts, dates or facts.` : "",
     `Write every text the customer will read (messages, campaign and post bodies) in ${LANG[c.lang]}, ready to send, natural and professional.`,
     `"reply": one or two short sentences in ${LANG[c.lang]} that tell the user what you are going to do (or what is missing).`,
     'Answer with JSON ONLY: {"reply": "...", "actions": [{"tool": "...", "args": {...}}]} — at most 10 actions, in the order they should run. If the instruction asks for nothing actionable, return an empty "actions" list and answer in "reply".',
-  ].join("\n");
+  ]
+    .filter(Boolean)
+    .join("\n");
 }
 
 /* ---------------------------------------------------------------- outcome */

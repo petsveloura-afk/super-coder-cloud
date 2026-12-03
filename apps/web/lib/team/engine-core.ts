@@ -33,6 +33,7 @@ import { clientMemories, clientMemoryPrompt, isClientSubject, learnFromInteracti
 import { handoffPackage } from "./ops-core";
 import { ownerQuestionCheck } from "./ask-gate-core";
 import { masteryPrompt } from "./mastery-core";
+import { parseNetworks } from "@/lib/social/networks-core";
 
 export interface EngineMember {
   id: string;
@@ -648,7 +649,9 @@ export async function runEmployeeTask(deps: EngineDeps, member: EngineMember, ta
       if (posts.length && dd.do === "execute") {
         let saved = 0;
         for (const p of posts) {
-          const r = await retryTool(deps, "social.save_draft", { text: p });
+          // wave 62: "post it on TikTok / on all networks" in the task reaches the draft (the shared network logic decides the rest)
+          const said = parseNetworks(`${task.title} ${task.brief ?? ""}`);
+          const r = await retryTool(deps, "social.save_draft", { text: p, ...(said.all ? { platforms: "all" } : said.named.length ? { platforms: said.named.join(",") } : {}) });
           if (r.ok) saved++;
         }
         out.drafts = saved;

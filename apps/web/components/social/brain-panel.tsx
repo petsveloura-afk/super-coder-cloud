@@ -66,7 +66,7 @@ function Bar({ label, value, max, hint }: { label: string; value: number; max: n
   );
 }
 
-export function BrainPanel(p: { onCreated?: (id: string) => void; onShowPost?: (id: string) => void; settings: AutopilotSettings; learned: Learned | null; topPosts: BrainTopPost[]; reviews: BrainReview[]; facebook: boolean; instagram: boolean; telegramBot: boolean; videoReady: boolean }) {
+export function BrainPanel(p: { onCreated?: (id: string) => void; onShowPost?: (id: string) => void; settings: AutopilotSettings; learned: Learned | null; topPosts: BrainTopPost[]; reviews: BrainReview[]; facebook: boolean; instagram: boolean; telegramBot: boolean; videoReady: boolean; tiktok?: boolean; youtube?: boolean }) {
   const { t, locale } = useI18n();
   const router = useRouter();
   const [s, setS] = useState(p.settings);
@@ -125,6 +125,7 @@ export function BrainPanel(p: { onCreated?: (id: string) => void; onShowPost?: (
         holidays: s.holidays,
         reviews_to_posts: s.reviews_to_posts,
         telegram_chat: s.telegram_chat ?? "",
+        extra_networks: s.extra_networks ?? [],
       }),
     );
   const l = p.learned;
@@ -259,7 +260,16 @@ export function BrainPanel(p: { onCreated?: (id: string) => void; onShowPost?: (
                   {(pl === "facebook" ? p.facebook : p.instagram) ? null : <span className="text-[11.5px] text-subtle">({t("social.brain.notConnected")})</span>}
                 </label>
               ))}
+              {/* wave 62 — TikTok / YouTube: the videos the autopilot makes also go here (only when connected) */}
+              {([["tiktok", "TikTok", p.tiktok], ["youtube", "YouTube", p.youtube]] as const).map(([net, label, on]) => (
+                <label key={net} className="inline-flex items-center gap-2">
+                  <input type="checkbox" checked={(s.extra_networks ?? []).includes(net)} onChange={(e) => set("extra_networks", e.target.checked ? [...new Set([...(s.extra_networks ?? []), net])] : (s.extra_networks ?? []).filter((x) => x !== net))} />
+                  {label}
+                  {on ? null : <span className="text-[11.5px] text-subtle">({t("social.brain.notConnected")})</span>}
+                </label>
+              ))}
             </div>
+            <p className="text-[11.5px] text-subtle">{t("social.brain.videoNetsHint")}</p>
           </div>
           <div className="space-y-1.5 text-[13px]">
             <span className="block font-medium text-muted">{t("social.brain.media")}</span>

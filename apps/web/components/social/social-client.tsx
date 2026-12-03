@@ -38,7 +38,7 @@ export interface CommentRow {
 }
 export interface PostRow {
   id: string;
-  platforms: ("facebook" | "instagram")[];
+  platforms: ("facebook" | "instagram" | "tiktok" | "youtube")[];
   body: string;
   image_url: string | null;
   scheduled_at: string;
@@ -70,6 +70,8 @@ export interface BrainView {
   telegramBot: boolean;
   videoReady: boolean;
   brand: string;
+  /** wave 62 — which video networks are connected (optional) */
+  videoNets?: { tiktok: boolean; youtube: boolean };
 }
 export interface ReviewRow {
   id: string;
@@ -178,6 +180,9 @@ export function PostEditor({ initial, onDone, presetAt, brand }: { initial?: Pos
   const [firstComment, setFirstComment] = useState(initial?.first_comment ?? "");
   const [fb, setFb] = useState(initial ? initial.platforms.includes("facebook") : true);
   const [ig, setIg] = useState(initial ? initial.platforms.includes("instagram") : false);
+  // wave 62 — TikTok / YouTube (publish a video)
+  const [tt, setTt] = useState(initial ? initial.platforms.includes("tiktok") : false);
+  const [yt, setYt] = useState(initial ? initial.platforms.includes("youtube") : false);
   const local = (iso: string) => {
     const d = new Date(iso);
     const p = (n: number) => String(n).padStart(2, "0");
@@ -187,7 +192,7 @@ export function PostEditor({ initial, onDone, presetAt, brand }: { initial?: Pos
   const [pending, start] = useTransition();
   const save = (draft: boolean) =>
     start(async () => {
-      const platforms = [...(fb ? ["facebook"] : []), ...(ig ? ["instagram"] : [])];
+      const platforms = [...(fb ? ["facebook"] : []), ...(ig ? ["instagram"] : []), ...(tt ? ["tiktok"] : []), ...(yt ? ["youtube"] : [])];
       const r = await savePostAction({ locale, id: initial?.id ?? null, body, platforms, scheduled_at: new Date(at).toISOString(), image_url: image, draft, link_url: linkUrl, video_url: videoUrl, cta_type: ctaType, cta_value: ctaValue, first_comment: firstComment });
       if (r.error) toast.error(t(r.error));
       else {
@@ -234,6 +239,12 @@ export function PostEditor({ initial, onDone, presetAt, brand }: { initial?: Pos
           <input type="checkbox" checked={ig} onChange={(e) => setIg(e.target.checked)} /> Instagram
         </label>
         <label className="inline-flex items-center gap-2">
+          <input type="checkbox" checked={tt} onChange={(e) => setTt(e.target.checked)} data-testid="post-net-tiktok" /> TikTok
+        </label>
+        <label className="inline-flex items-center gap-2">
+          <input type="checkbox" checked={yt} onChange={(e) => setYt(e.target.checked)} data-testid="post-net-youtube" /> YouTube
+        </label>
+        <label className="inline-flex items-center gap-2">
           <CalendarClock className="h-4 w-4" />
           <Input type="datetime-local" value={at} onChange={(e) => setAt(e.target.value)} className="h-9 w-auto" aria-label={t("social.when")} />
         </label>
@@ -242,10 +253,10 @@ export function PostEditor({ initial, onDone, presetAt, brand }: { initial?: Pos
         <Button variant="ghost" onClick={onDone}>
           {t("common.cancel")}
         </Button>
-        <Button variant="secondary" loading={pending} disabled={!body.trim() || (!fb && !ig)} onClick={() => save(true)}>
+        <Button variant="secondary" loading={pending} disabled={!body.trim() || (!fb && !ig && !tt && !yt)} onClick={() => save(true)}>
           {t("social.saveDraft")}
         </Button>
-        <Button loading={pending} disabled={!body.trim() || (!fb && !ig)} onClick={() => save(false)} data-testid="post-schedule">
+        <Button loading={pending} disabled={!body.trim() || (!fb && !ig && !tt && !yt)} onClick={() => save(false)} data-testid="post-schedule">
           {t("social.schedule")}
         </Button>
       </div>
@@ -358,7 +369,7 @@ function PostCard({ p, onEdit, isNew = false }: { p: PostRow; onEdit: () => void
         {!isNew && isFreshPost(p, shownAt) ? (
           <Badge tone="accent" data-testid="post-fresh">{t("social.sort.fresh")}</Badge>
         ) : null}
-        <span className="text-muted">{p.platforms.map((x) => (x === "instagram" ? "Instagram" : "Facebook")).join(" · ")}</span>
+        <span className="text-muted">{p.platforms.map((x) => (x === "instagram" ? "Instagram" : x === "tiktok" ? "TikTok" : x === "youtube" ? "YouTube" : "Facebook")).join(" · ")}</span>
         {p.pillar ? <Badge tone="neutral">{p.pillar}</Badge> : null}
         {p.origin === "review" || p.origin === "holiday" || p.origin === "evergreen" || p.origin === "autopilot" ? <Badge tone="accent">{t(`social.brain.origin_${p.origin}`)}</Badge> : null}
         {p.media_pending ? <Badge tone="warning">{t("social.brain.mediaPending")}</Badge> : null}
@@ -792,7 +803,7 @@ export function SocialClient(p: { comments: CommentRow[]; posts: PostRow[]; revi
       ) : null}
       {tab === "settings" ? <SettingsPanel s={p.settings} google={p.google} /> : null}
       {drawer ? <PostDrawer post={drawer} brand={p.brain?.brand} onClose={() => { setDrawer(null); router.refresh(); }} /> : null}
-      {tab === "brain" && p.brain ? <BrainPanel onCreated={(id) => void openCreated(id)} onShowPost={(id) => { setNewId(id); setTab("posts"); setTimeout(() => document.getElementById(`post-${id}`)?.scrollIntoView({ behavior: "smooth", block: "center" }), 350); }} settings={p.brain.settings} learned={p.brain.learned} topPosts={p.brain.topPosts} reviews={p.brain.reviews} facebook={Boolean(p.facebook)} instagram={Boolean(p.instagram)} telegramBot={p.brain.telegramBot} videoReady={p.brain.videoReady} /> : null}
+      {tab === "brain" && p.brain ? <BrainPanel onCreated={(id) => void openCreated(id)} onShowPost={(id) => { setNewId(id); setTab("posts"); setTimeout(() => document.getElementById(`post-${id}`)?.scrollIntoView({ behavior: "smooth", block: "center" }), 350); }} settings={p.brain.settings} learned={p.brain.learned} topPosts={p.brain.topPosts} reviews={p.brain.reviews} facebook={Boolean(p.facebook)} instagram={Boolean(p.instagram)} telegramBot={p.brain.telegramBot} videoReady={p.brain.videoReady} tiktok={Boolean(p.brain.videoNets?.tiktok)} youtube={Boolean(p.brain.videoNets?.youtube)} /> : null}
     </section>
   );
 }

@@ -5184,6 +5184,8 @@
     }
   },
   "social": {
+    "videoNetworkNeedsVideo": "TikTok and YouTube publish only with a video — add a video link or save it as a draft",
+    "networkNotConnectedNote": "(not connected — the post is saved and goes out on the connected networks)",
     "post": {
       "title": "Media, link and action button",
       "uploadTitle": "Upload a photo or video from your device",
@@ -5484,6 +5486,7 @@
       }
     },
     "brain": {
+      "videoNetsHint": "Videos the agent makes also go to these networks (only when they are connected)",
       "title": "The social brain",
       "subtitle": "A ready post every day — professional copy plus an image or video — at the hour you choose. The brain learns from your real likes, comments and shares and gets better with every post.",
       "on": "On",
@@ -6516,7 +6519,11 @@
       "stageNotFound": "Stage not found — the first stage will be used",
       "badTime": "Couldn't understand the date / time",
       "pastTime": "That time has already passed",
-      "needPhoneOrEmail": "A phone or email is needed to create a contact"
+      "needPhoneOrEmail": "A phone or email is needed to create a contact",
+      "networkNotConnected": "One of the networks you chose is not connected yet — the post is saved and goes out on the connected ones (connect it under Integrations)",
+      "networkNeedsVideo": "TikTok and YouTube publish only with a video — the post is saved as a draft, add a video in the editor",
+      "networkNeedsMedia": "Instagram needs a picture or a video — the post is saved as a draft, add one in the editor",
+      "noNetworkConnected": "No network is connected yet — the post is saved as a Facebook draft until you connect one"
     },
     "resultOk": "Done ✓",
     "open": "Open",

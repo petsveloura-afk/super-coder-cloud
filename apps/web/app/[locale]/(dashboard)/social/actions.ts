@@ -72,7 +72,7 @@ export async function commentStatusAction(input: { locale: string; id: string; a
 
 const postSchema = z.object({
   body: z.string().trim().min(1).max(5000),
-  platforms: z.array(z.enum(["facebook", "instagram"])).min(1).max(2),
+  platforms: z.array(z.enum(["facebook", "instagram", "tiktok", "youtube"])).min(1).max(4),
   scheduled_at: z.string().trim().min(10).max(40),
   image_url: z.string().trim().max(1000).regex(/^https:\/\//).optional().or(z.literal("")),
   // wave 51 — link, button, video, first comment (all optional)
@@ -91,6 +91,8 @@ export async function savePostAction(input: { locale: string; id?: string | null
   if (!p.success) return { error: "social.invalidPost" };
   // Instagram needs a picture — or (wave 51) a video, published as a Reel
   if (p.data.platforms.includes("instagram") && !p.data.image_url && !p.data.video_url) return { error: "social.instagramNeedsImage" };
+  // wave 62: TikTok / YouTube publish only a video — a draft may be saved while the video is still missing, a scheduled post may not
+  if (!input.draft && (p.data.platforms.includes("tiktok") || p.data.platforms.includes("youtube")) && !p.data.video_url) return { error: "social.videoNetworkNeedsVideo" };
   // a button that needs a phone / link must have one
   if (p.data.cta_type && p.data.cta_type !== "message") {
     const { ctaUrl } = await import("@/lib/social/post-core");

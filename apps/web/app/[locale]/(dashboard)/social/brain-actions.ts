@@ -41,6 +41,8 @@ const settingsSchema = z.object({
   holidays: z.boolean(),
   reviews_to_posts: z.boolean(),
   telegram_chat: z.string().max(120),
+  // wave 62: TikTok / YouTube for the autopilot's videos (optional)
+  extra_networks: z.array(z.enum(["tiktok", "youtube"])).max(2).optional(),
 });
 
 export async function saveAutopilotAction(input: { locale: string } & z.infer<typeof settingsSchema>): Promise<ActionState> {
@@ -76,6 +78,8 @@ export async function saveAutopilotAction(input: { locale: string } & z.infer<ty
     { onConflict: "organization_id" },
   );
   if (error) return { error: dbErrorKey(error) };
+  // wave 62: the extra networks live in their own column — saved on their own so a database without it never blocks the other settings
+  if (p.data.extra_networks) await supabase.from("social_autopilot").update({ extra_networks: [...new Set(p.data.extra_networks)] }).eq("organization_id", ctx.org.id);
   revalidatePath(`/${locale}/social`);
   return { ok: true, message: s.enabled ? "social.brain.savedOn" : "common.saved" };
 }

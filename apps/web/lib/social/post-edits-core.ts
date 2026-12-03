@@ -72,7 +72,7 @@ function tidySpaces(t: string): string {
     .trim();
 }
 
-export const PLATFORM_LIMIT: Record<"facebook" | "instagram", number> = { facebook: 63206, instagram: 2200 };
+export const PLATFORM_LIMIT: Record<"facebook" | "instagram" | "tiktok" | "youtube", number> = { facebook: 63206, instagram: 2200, tiktok: 2200, youtube: 5000 };
 /** both networks cut the caption around here and show "… see more" */
 export const SEE_MORE_AT = 125;
 
@@ -88,10 +88,10 @@ export interface PostStats {
   preview: string;
   cut: boolean;
   /** per selected platform: characters left (negative = too long) */
-  left: { platform: "facebook" | "instagram"; left: number }[];
+  left: { platform: "facebook" | "instagram" | "tiktok" | "youtube"; left: number }[];
 }
 
-export function postStats(text: string, platforms: ("facebook" | "instagram")[]): PostStats {
+export function postStats(text: string, platforms: ("facebook" | "instagram" | "tiktok" | "youtube")[]): PostStats {
   const t = String(text ?? "");
   const chars = [...t].length;
   const words = (t.match(/[\p{L}\p{N}][\p{L}\p{N}'’-]*/gu) ?? []).length;

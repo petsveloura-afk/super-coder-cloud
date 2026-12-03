@@ -268,7 +268,7 @@ export function CalendarPanel({ posts, canPost, onNew, onEdit }: { posts: (PostL
                   <span className={cn("mt-1.5 h-2 w-2 shrink-0 rounded-full", DOT[p.status] ?? "bg-line")} />
                   <span className="min-w-0 flex-1">
                     <span className="block text-[11px] text-muted">
-                      {new Date(p.scheduled_at).toLocaleTimeString(locale === "en" ? "en-GB" : locale === "ar" ? "ar" : "he-IL", { hour: "2-digit", minute: "2-digit", timeZone: DEFAULT_TIME_ZONE })} · {p.platforms.map((x) => (x === "instagram" ? "Instagram" : "Facebook")).join(" · ")}
+                      {new Date(p.scheduled_at).toLocaleTimeString(locale === "en" ? "en-GB" : locale === "ar" ? "ar" : "he-IL", { hour: "2-digit", minute: "2-digit", timeZone: DEFAULT_TIME_ZONE })} · {p.platforms.map((x) => (x === "instagram" ? "Instagram" : x === "tiktok" ? "TikTok" : x === "youtube" ? "YouTube" : "Facebook")).join(" · ")}
                     </span>
                     <span className="line-clamp-2" dir="auto">
                       {p.body}

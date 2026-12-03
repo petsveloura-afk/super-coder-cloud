@@ -16,6 +16,8 @@ export interface AutopilotSettings {
   post_time: string;
   days: number[];
   platforms: ("facebook" | "instagram")[];
+  /** wave 62 (optional, own column): TikTok / YouTube the autopilot also posts its videos to */
+  extra_networks?: ("tiktok" | "youtube")[];
   media: AutopilotMedia;
   style: string;
   tone: string;

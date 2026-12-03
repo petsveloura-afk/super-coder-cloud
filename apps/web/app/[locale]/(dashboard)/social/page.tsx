@@ -31,7 +31,7 @@ export default async function SocialPage({ params }: { params: Promise<{ locale:
       : Promise.resolve({ data: [] }),
     supabase.from("reviews").select("id, source, author, rating, body, reply, ai_draft, status, reviewed_at").eq("organization_id", ctx.org.id).order("reviewed_at", { ascending: false, nullsFirst: false }).limit(60),
     supabase.from("social_settings").select("comment_drafts, comment_auto_reply, comment_private_reply, hide_spam, posts_per_week, brand_voice").eq("organization_id", ctx.org.id).maybeSingle(),
-    supabase.from("channel_accounts").select("kind, name").eq("organization_id", ctx.org.id).in("kind", ["messenger", "instagram"]),
+    supabase.from("channel_accounts").select("kind, name").eq("organization_id", ctx.org.id).in("kind", ["messenger", "instagram", "tiktok", "youtube"]),
   ]);
   let google: { connected: boolean; autoReplyPositive: boolean } = { connected: false, autoReplyPositive: false };
   if (process.env.SUPABASE_SERVICE_ROLE_KEY) {
@@ -71,9 +71,14 @@ export default async function SocialPage({ params }: { params: Promise<{ locale:
         postsPlus = postsPlus.map((x) => (nameById.get(x.id) ? { ...x, agent_name: nameById.get(x.id) ?? null } : x));
       }
     }
+    // wave 62 — TikTok / YouTube picked for the autopilot (own column, own read: the page works before the migration ran)
+    const { normalizeExtraNetworks } = await import("@/lib/social/networks-core");
+    const extraRead = await supabase.from("social_autopilot").select("extra_networks").eq("organization_id", ctx.org.id).maybeSingle();
+    const extraNets = extraRead.error ? [] : normalizeExtraNetworks((extraRead.data as { extra_networks?: unknown } | null)?.extra_networks);
     const { stockVideoConfigured } = await import("@/lib/social/stock-video");
     brain = {
-      settings: settingsAp,
+      settings: { ...settingsAp, extra_networks: extraNets },
+      videoNets: { tiktok: acc.some((a) => a.kind === "tiktok"), youtube: acc.some((a) => a.kind === "youtube") },
       learned: learned && typeof learned.posts === "number" ? learned : null,
       topPosts: top.error ? [] : ((top.data ?? []) as BrainView["topPosts"]),
       reviews: ((rv.data ?? []) as BrainView["reviews"]).filter((r) => (r.body ?? "").length >= 20),

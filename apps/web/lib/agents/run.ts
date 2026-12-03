@@ -415,7 +415,25 @@ export async function runMarketing(orgId: string, config: Record<string, unknown
   const slots = scheduleSlots(plan.length, new Date());
   // Instagram needs an image — text-only posts go to Facebook only
   const { plainForSocial } = await import("@/lib/social/post-hygiene-core");
-  const rows = plan.map((p, i) => ({ organization_id: orgId, platforms: p.platforms.filter((x) => x === "facebook"), body: plainForSocial(p.text) || p.text, scheduled_at: slots[i]!.toISOString(), status: autoPublish ? "scheduled" : "draft", source: "agent" }));
+  // wave 62: the owner's instruction for the marketing agent may name more networks ("networks": "tiktok,youtube" | "all") — the shared network
+  // logic decides: every network named is kept on a draft (the owner adds the video), only networks that can really publish a text post
+  // are scheduled, and "all" means every connected network that can carry it. Without such an instruction nothing changes (Facebook).
+  const { parseNetworkArg, connectedNetworks, resolvePostTargets } = await import("@/lib/social/networks-core");
+  const cfgNets = parseNetworkArg(config.networks ?? config.platforms);
+  let haveNets: ReturnType<typeof connectedNetworks> | null = null;
+  if (cfgNets.all || cfgNets.requested.length) {
+    const { data: accs } = await admin.from("channel_accounts").select("kind, status").eq("organization_id", orgId).in("kind", ["messenger", "instagram", "tiktok", "youtube"]);
+    haveNets = connectedNetworks((accs ?? []) as { kind: string; status?: string | null }[]);
+  }
+  const targetsFor = (planned: string[]): { platforms: string[]; draftOnly: boolean } =>
+    cfgNets.all || cfgNets.requested.length
+      ? resolvePostTargets({ requested: [...new Set([...cfgNets.requested.filter((n) => n !== "instagram"), ...(planned.includes("facebook") ? (["facebook"] as const) : [])])], all: cfgNets.all, connected: haveNets, media: {}, forSchedule: autoPublish })
+      : { platforms: planned.filter((x) => x === "facebook"), draftOnly: false };
+  const rows = plan.map((p, i) => {
+    const tg = targetsFor(p.platforms);
+    // nothing can publish this text-only post yet (e.g. only TikTok was asked and it needs a video) → it waits as a draft, never lost
+    return { organization_id: orgId, platforms: tg.platforms, body: plainForSocial(p.text) || p.text, scheduled_at: slots[i]!.toISOString(), status: autoPublish && !tg.draftOnly ? "scheduled" : "draft", source: "agent" };
+  });
   const { error } = await admin.from("social_posts").insert(rows.map((r) => ({ ...r, platforms: r.platforms.length ? r.platforms : ["facebook"] })));
   if (error) {
     await logRun(orgId, "marketing", `save failed: ${error.message}`.slice(0, 300), {}, 0);

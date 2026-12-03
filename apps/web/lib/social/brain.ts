@@ -47,6 +47,21 @@ export async function loadAutopilot(orgId: string): Promise<AutopilotSettings> {
   return { ...normalizeAutopilot(data as Record<string, unknown>), enabled: Boolean((data as { enabled?: boolean }).enabled), last_planned_for: ((data as { last_planned_for?: string | null }).last_planned_for ?? null) as string | null };
 }
 
+/**
+ * Wave 62 — the extra networks (TikTok / YouTube) the business picked for the autopilot. Kept in its own column and read on its own,
+ * so a database where the migration has not run yet simply answers "none" and nothing else about the autopilot changes.
+ */
+export async function loadExtraNetworks(orgId: string): Promise<("tiktok" | "youtube")[]> {
+  try {
+    const { data, error } = await createAdminClient().from("social_autopilot").select("extra_networks").eq("organization_id", orgId).maybeSingle();
+    if (error || !data) return [];
+    const { normalizeExtraNetworks } = await import("./networks-core");
+    return normalizeExtraNetworks((data as { extra_networks?: unknown }).extra_networks);
+  } catch {
+    return [];
+  }
+}
+
 export async function loadLearned(orgId: string): Promise<Learned | null> {
   const { data } = await createAdminClient().from("social_brain").select("learned").eq("organization_id", orgId).maybeSingle();
   const l = (data?.learned ?? null) as Learned | null;
@@ -73,13 +88,13 @@ export async function makeSmartPost(orgId: string, opts: MakeOpts): Promise<{ ok
     loadLearned(orgId),
     admin.from("social_settings").select("brand_voice").eq("organization_id", orgId).maybeSingle(),
     admin.from("social_posts").select("body, pillar, origin, created_at").eq("organization_id", orgId).neq("status", "canceled").order("created_at", { ascending: false }).limit(20),
-    admin.from("channel_accounts").select("kind").eq("organization_id", orgId).in("kind", ["messenger", "instagram"]),
+    admin.from("channel_accounts").select("kind, status").eq("organization_id", orgId).in("kind", ["messenger", "instagram", "tiktok", "youtube"]),
     // deeper understanding: what customers asked lately + the real products / prices
     admin.from("messages").select("body").eq("organization_id", orgId).eq("direction", "in").gte("created_at", new Date(Date.now() - 21 * 86_400_000).toISOString()).order("created_at", { ascending: false }).limit(150),
     admin.from("products").select("name, unit_price, description").eq("organization_id", orgId).eq("active", true).order("created_at").limit(8),
   ]);
   const recent = (recentRows ?? []) as { body: string; pillar: string | null; origin: string | null }[];
-  const connected = new Set(((accs ?? []) as { kind: string }[]).map((a) => (a.kind === "messenger" ? "facebook" : a.kind)));
+  const connected = new Set(((accs ?? []) as { kind: string; status?: string | null }[]).filter((a) => a.status !== "disabled").map((a) => (a.kind === "messenger" ? "facebook" : a.kind)));
   const pillars = pillarsFor(org.locale, s.pillars);
   const pillar = opts.pillar || pickPillar(pillars, recent.map((r) => r.pillar), learned?.pillarScores ?? {}, Number(opts.date.replace(/-/g, "")) + orgId.charCodeAt(0));
 
@@ -180,7 +195,9 @@ export async function makeSmartPost(orgId: string, opts: MakeOpts): Promise<{ ok
     else mediaPending = "image";
   }
   const hasMedia = Boolean(imageUrl || videoUrl);
-  const platforms = wanted.filter((p) => p === "facebook" || hasMedia);
+  // wave 62: a real video can also go to the video networks the business picked (TikTok / YouTube) — only when they are connected
+  const extraNets = videoUrl ? (await loadExtraNetworks(orgId)).filter((n) => connected.has(n)) : [];
+  const platforms = [...wanted.filter((p) => p === "facebook" || hasMedia), ...extraNets];
   const { data: row, error } = await admin
     .from("social_posts")
     .insert({
@@ -280,7 +297,17 @@ export async function fillPendingMedia(budgetMs = 30_000): Promise<{ filled: num
     }
     if (image || video) {
       filled++;
-      const platforms = [...new Set([...p.platforms, ...s.platforms])].filter((x) => x === "facebook" || x === "instagram");
+      let platforms: string[] = [...new Set([...p.platforms, ...s.platforms])].filter((x) => x === "facebook" || x === "instagram");
+      // wave 62: a video that was just made also goes to the connected video networks the business picked
+      if (video) {
+        const extra = await loadExtraNetworks(p.organization_id);
+        if (extra.length) {
+          const { data: accs } = await admin.from("channel_accounts").select("kind, status").eq("organization_id", p.organization_id).in("kind", extra);
+          const { connectedNetworks } = await import("./networks-core");
+          const have = connectedNetworks((accs ?? []) as { kind: string; status?: string | null }[]);
+          platforms = [...platforms, ...extra.filter((n) => have.has(n))];
+        }
+      }
       await admin.from("social_posts").update({ image_url: image, video_url: video, media_pending: null, platforms, updated_at: new Date().toISOString() }).eq("id", p.id);
     } else {
       failed++;

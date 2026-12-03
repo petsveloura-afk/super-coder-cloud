@@ -155,7 +155,15 @@ export async function runTeamTool(orgId: string, tool: string, args: Args, ctx: 
           const { data: taken } = await db.from("social_posts").select("scheduled_at").eq("organization_id", orgId).in("status", ["draft", "scheduled"]).gte("scheduled_at", new Date().toISOString()).limit(60);
           when = nextFreeSlot(((taken ?? []) as { scheduled_at: string }[]).map((x) => x.scheduled_at), new Date());
         }
-        const base = { organization_id: orgId, platforms: ["facebook"], body: text, scheduled_at: when.toISOString(), status: "draft", source: "agent", origin: "studio", media_pending: "image" };
+        // wave 62: the networks the owner asked for ("TikTok", "all networks") through the shared network logic; without any → Facebook as before
+        const { parseNetworkArg, connectedNetworks, resolvePostTargets } = await import("@/lib/social/networks-core");
+        const wantNets = parseNetworkArg(args.platforms);
+        let nets: string[] = ["facebook"];
+        if (wantNets.all || wantNets.requested.length) {
+          const { data: accs } = await db.from("channel_accounts").select("kind, status").eq("organization_id", orgId).in("kind", ["messenger", "instagram", "tiktok", "youtube"]);
+          nets = resolvePostTargets({ requested: wantNets.requested, all: wantNets.all, connected: connectedNetworks((accs ?? []) as { kind: string; status?: string | null }[]), media: {} }).platforms;
+        }
+        const base = { organization_id: orgId, platforms: nets, body: text, scheduled_at: when.toISOString(), status: "draft", source: "agent", origin: "studio", media_pending: "image" };
         const agentName = String(ctx.agentName ?? "").trim().slice(0, 60);
         // the employee who wrote it (for the managers on the board); before the column exists the post is saved without it
         const withAgent: Record<string, unknown> = agentName ? { ...base, agent_name: agentName } : base;

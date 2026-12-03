@@ -13,6 +13,7 @@ import { stageLabel } from "@/lib/labels";
 import { memberOptions, pipelinesWithStages } from "@/lib/lookups";
 import { sanitizeSearch, contactSearchFilter } from "@/lib/search";
 import { DEFAULT_TIME_ZONE } from "@/lib/format";
+import { connectedNetworks, missingMedia, NETWORK_LABEL, parseNetworkArg, parseNetworks, resolvePostTargets } from "@/lib/social/networks-core";
 import { localNowText, matchOption, OP_TOOLS, operatorSystemPrompt, parsePlan, phoneDigits, planRef, runStatus, wallTimeToUtc, type OpTool } from "@/lib/operator/operator-core";
 
 /**
@@ -167,6 +168,18 @@ async function resolveTask(sb: Sb, orgId: string, value: string): Promise<Ref> {
   return rows.length === 1 ? { id: rows[0]!.id, label: rows[0]!.title, candidates: cands } : { id: null, label: value, candidates: cands };
 }
 
+/** which social networks the business has connected (channel_accounts through the person's own RLS) */
+async function connectedSocialNetworks(sb: Sb, orgId: string) {
+  const { data } = await sb.from("channel_accounts").select("kind, status").eq("organization_id", orgId).in("kind", ["messenger", "instagram", "tiktok", "youtube"]);
+  return connectedNetworks((data ?? []) as { kind: string; status?: string | null }[]);
+}
+
+const httpsUrl = (v: unknown): string | null => {
+  const x = String(v ?? "").trim();
+  return /^https:\/\/\S+$/.test(x) && x.length <= 1000 ? x : null;
+};
+const postMedia = (args: Record<string, string | number>) => ({ hasImage: Boolean(httpsUrl(args.image_url)), hasVideo: Boolean(httpsUrl(args.video_url)) });
+
 /* ---------------------------------------------------------------- plan */
 
 const planSchema = z.object({ text: z.string().trim().min(3).max(2000) });
@@ -196,6 +209,7 @@ export async function operatorPlanAction(input: { locale: string; text: string }
       stages: [...new Set(stageOpts.map((s) => s.label))].slice(0, 40),
       channels: [...CAMPAIGN_CHANNELS],
       currency: ctx.org.currency || "ILS",
+      business: String((ctx.org as { name?: string }).name ?? "").slice(0, 120) || undefined,
     }),
     messages: [{ role: "user", content: p.data.text }],
     temperature: 0.1,
@@ -244,6 +258,23 @@ export async function operatorPlanAction(input: { locale: string; text: string }
       else if (new Date(pa.whenIso).getTime() < Date.now() - 60_000 && a.tool !== "create_task") pa.warnings.push("pastTime");
     }
     if (a.tool === "create_contact" && !a.args.phone && !a.args.email) pa.warnings.push("needPhoneOrEmail");
+    if (a.tool === "draft_post") {
+      // the person's own words decide the networks when the model left them out ("תעלה פוסט לטיקטוק")
+      if (a.args.platforms === undefined) {
+        const said = parseNetworks(p.data.text);
+        if (said.all) pa.args = { ...pa.args, platforms: "all" };
+        else if (said.named.length) pa.args = { ...pa.args, platforms: said.named.join(",") };
+      }
+      const want = parseNetworkArg(pa.args.platforms);
+      const have = await connectedSocialNetworks(sb, ctx.org.id);
+      const media = postMedia(pa.args);
+      const tg = resolvePostTargets({ requested: want.requested, all: want.all, connected: have, media });
+      const miss = missingMedia(tg.platforms, media);
+      if (tg.notConnected.length) pa.warnings.push("networkNotConnected");
+      if (miss.some((x) => x.reason === "needs_video") || tg.skipped.some((x) => x.reason === "needs_video")) pa.warnings.push("networkNeedsVideo");
+      if (miss.some((x) => x.reason === "needs_media") || tg.skipped.some((x) => x.reason === "needs_media")) pa.warnings.push("networkNeedsMedia");
+      if (want.all && tg.draftOnly) pa.warnings.push("noNetworkConnected");
+    }
     actions.push(pa);
   }
   // history (planned) — ignored when the migration has not run yet
@@ -510,12 +541,17 @@ export async function operatorExecuteAction(input: { locale: string; runId?: str
         case "draft_post": {
           const body = str(a.args.body).slice(0, 5000);
           if (!body) throw new Error("validation.required");
-          // Instagram needs a picture — a text draft goes to Facebook (the image can be added in the editor)
-          const platforms = ["facebook"];
+          // wave 62: TikTok / YouTube / Facebook / Instagram through the ONE shared network logic — the same rules the agents,
+          // the team and the posts board use. A saved draft keeps every network that was asked for; the owner approves it on /social.
+          const want = parseNetworkArg(a.args.platforms);
+          const media = postMedia(a.args);
+          const have = await connectedSocialNetworks(sb, ctx.org.id);
+          const targets = resolvePostTargets({ requested: want.requested, all: want.all, connected: have, media });
           const at = when && when.getTime() > Date.now() ? when : new Date(wallTimeToUtc(new Date(Date.now() + 86_400_000).toISOString().slice(0, 10) + "T10:00", tz) ?? Date.now() + 86_400_000);
-          const { error } = await sb.from("social_posts").insert({ organization_id: ctx.org.id, platforms, body, scheduled_at: at.toISOString(), status: "draft", source: "manual", created_by: ctx.userId });
+          const { error } = await sb.from("social_posts").insert({ organization_id: ctx.org.id, platforms: targets.platforms, body, image_url: httpsUrl(a.args.image_url), video_url: httpsUrl(a.args.video_url), scheduled_at: at.toISOString(), status: "draft", source: "manual", created_by: ctx.userId });
           if (error) throw new Error(dbErrorKey(error));
           r.link = "/social";
+          r.label = targets.platforms.map((n) => NETWORK_LABEL[n]).join(" · ");
           touched.add("social");
           break;
         }
