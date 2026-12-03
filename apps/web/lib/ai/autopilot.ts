@@ -163,7 +163,7 @@ export function autopilotLocale(lang: unknown): "he" | "ar" | "en" {
  * Speed upgrade — the entry point keeps its contract; around the reply logic it now keeps
  * "typing…" alive in the customer's app until the answer is out, and logs the reply latency.
  */
-export async function handleInboundWithAI(input: { conversationId: string; messageId?: string | null; debounceMs?: number; retry?: boolean; quietRetry?: boolean }): Promise<AutopilotResult> {
+export async function handleInboundWithAI(input: { conversationId: string; messageId?: string | null; debounceMs?: number; retry?: boolean; quietRetry?: boolean; ownsClaim?: boolean }): Promise<AutopilotResult> {
   const started = Date.now();
   try {
     return await handleInboundWithAICore(input);
@@ -174,7 +174,7 @@ export async function handleInboundWithAI(input: { conversationId: string; messa
   }
 }
 
-async function handleInboundWithAICore(input: { conversationId: string; messageId?: string | null; debounceMs?: number; retry?: boolean; quietRetry?: boolean }): Promise<AutopilotResult> {
+async function handleInboundWithAICore(input: { conversationId: string; messageId?: string | null; debounceMs?: number; retry?: boolean; quietRetry?: boolean; ownsClaim?: boolean }): Promise<AutopilotResult> {
   const timing = new Timing();
   // true when the agent just took back a conversation it had handed over and nobody from the team answered
   let resumedUnattended = false;
@@ -336,7 +336,9 @@ async function handleInboundWithAICore(input: { conversationId: string; messageI
   // wave A4 — one answer per customer message: the webhook run, the safety-net cron, the bridge tick and the watchdog can all pick
   // up the same message at the same moment; only the first one to claim it answers (the others stop here, quietly).
   // Fail-open: when the claim function is not installed yet (migration not run) or errors, the run continues exactly as before.
-  if (lastInRow?.id) {
+  // round 4: the in-run retries (quiet retry, the retry ladder) belong to the run that already holds the claim — without this they
+  // hit its own claim, answered "already_answered" at once and the customer was left with the holding line until the safety net came
+  if (lastInRow?.id && !input.ownsClaim) {
     try {
       const { data: claimed, error: claimError } = await admin.rpc("ai_claim_reply", { p_conversation: conv.id, p_message: lastInRow.id, p_ttl_seconds: 90 });
       if (!claimError && claimed === false) return { replied: false, handoff: false, reason: "already_answered" };
@@ -624,7 +626,7 @@ async function handleInboundWithAICore(input: { conversationId: string; messageI
       const soon = (out as { retryInMs?: number | null }).retryInMs;
       if (!input.quietRetry && typeof soon === "number" && soon <= 9_000) {
         await sleep(Math.max(soon, 1_500));
-        const quiet = await handleInboundWithAI({ conversationId: conv.id as string, retry: true, quietRetry: true });
+        const quiet = await handleInboundWithAI({ conversationId: conv.id as string, retry: true, quietRetry: true, ownsClaim: true });
         if (quiet.replied) return quiet;
       }
     }
@@ -637,7 +639,7 @@ async function handleInboundWithAICore(input: { conversationId: string; messageI
         const pause = Math.min(Math.max(typeof wait === "number" ? wait : 5_000, 3_000), 10_000);
         if (Date.now() + pause > quietUntil + 2_000) break;
         await sleep(pause);
-        const quietAgain = await handleInboundWithAI({ conversationId: conv.id as string, retry: true, quietRetry: true });
+        const quietAgain = await handleInboundWithAI({ conversationId: conv.id as string, retry: true, quietRetry: true, ownsClaim: true });
         if (quietAgain.replied || quietAgain.reason === "already_answered" || quietAgain.reason === "human_mode" || quietAgain.reason === "human_answered" || quietAgain.reason?.startsWith("guard:")) return quietAgain;
         wait = null;
       }
@@ -657,7 +659,7 @@ async function handleInboundWithAICore(input: { conversationId: string; messageI
       const pause = Math.min(Math.max(typeof waitMs === "number" ? waitMs : [5_000, 10_000, 15_000, 20_000, 20_000, 20_000][attempt]!, 3_000), 25_000);
       if (Date.now() + pause > ladderUntil) break;
       await sleep(pause);
-      const again = await handleInboundWithAI({ conversationId: conv.id as string, retry: true });
+      const again = await handleInboundWithAI({ conversationId: conv.id as string, retry: true, ownsClaim: true });
       if (again.replied || again.reason === "already_answered" || again.reason === "human_mode" || again.reason === "human_answered" || again.reason?.startsWith("guard:")) return again.replied ? again : { replied: !recentHold, handoff: false, reason: again.reason, text: recentHold ? undefined : hold };
       waitMs = null;
     }
