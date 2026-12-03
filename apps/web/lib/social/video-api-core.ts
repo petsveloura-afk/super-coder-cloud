@@ -57,7 +57,8 @@ export const youtubeWatchUrl = (id: string) => `https://www.youtube.com/watch?v=
 
 /* ---------------------------------------------------------------- TikTok */
 
-export const tiktokUserInfoUrl = () => `${TIKTOK_API}/v2/user/info/?${q({ fields: "open_id,display_name,username" })}`;
+// "username" needs the extra user.info.profile scope; with only user.info.basic TikTok rejects the whole call, so ask for the basic fields only
+export const tiktokUserInfoUrl = () => `${TIKTOK_API}/v2/user/info/?${q({ fields: "open_id,display_name" })}`;
 export const tiktokPublishInitUrl = () => `${TIKTOK_API}/v2/post/publish/video/init/`;
 export const tiktokPublishStatusUrl = () => `${TIKTOK_API}/v2/post/publish/status/fetch/`;
 
