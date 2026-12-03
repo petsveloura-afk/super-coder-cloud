@@ -16,6 +16,7 @@ import { AdminOverrides } from "@/components/admin/admin-growth";
 import { SpeedCard } from "@/components/admin/speed-card";
 import { PlatformSetup } from "@/components/admin/platform-setup";
 import { MetaModeCard } from "@/components/admin/meta-mode-card";
+import { VideoAppsCard, type VideoAppView } from "@/components/admin/video-apps-card";
 import { moreSetupSteps, setupSteps, voiceSetupSteps } from "@/lib/admin/setup-core";
 import { AdminPhones } from "@/components/admin/admin-phones";
 import { publicEnv } from "@/lib/env";
@@ -85,6 +86,22 @@ export default async function AdminPage({ params, searchParams }: { params: Prom
           const rows = (fbRows ?? []) as { config: Record<string, string> | null }[];
           const own = rows.filter((r) => r.config?.mode === "own_app").length;
           return <MetaModeCard mode={mode} counts={{ own, platform: rows.length - own }} platformReady={platformAppReady() && /^\d{5,30}$/.test(process.env.META_PAGES_CONFIG_ID ?? "")} />;
+        } catch {
+          return null;
+        }
+      })()}
+      {/* round 5: the ONE YouTube / TikTok app of the platform — customers then connect with one click */}
+      {await (async () => {
+        try {
+          if (!process.env.SUPABASE_SERVICE_ROLE_KEY) return null;
+          const [{ loadPlatformApp }, { videoRedirectUri }, { createAdminClient }] = await Promise.all([import("@/lib/social/video-accounts"), import("@/lib/social/video-platforms-core"), import("@/lib/supabase/admin")]);
+          const admin = createAdminClient();
+          const one = async (pf: "youtube" | "tiktok"): Promise<VideoAppView> => {
+            const [app, { count }] = await Promise.all([loadPlatformApp(pf), admin.from("channel_accounts").select("id", { count: "exact", head: true }).eq("kind", pf).eq("status", "active")]);
+            const mode = app.mode === "central" || app.mode === "off" ? app.mode : "per_user";
+            return { platform: pf, mode, clientId: app.clientId ?? "", hasSecret: app.hasSecret, audited: app.audited, redirectUri: videoRedirectUri(publicEnv.appUrl, pf), connected: count ?? 0 };
+          };
+          return <VideoAppsCard apps={await Promise.all([one("youtube"), one("tiktok")])} />;
         } catch {
           return null;
         }

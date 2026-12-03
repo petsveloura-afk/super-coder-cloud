@@ -8257,5 +8257,42 @@
     "doneAs": "Connected — profile {name}",
     "notConfigured": "Connect by link is not enabled on the platform yet (needs META_CLIENT_TOKEN and \"Login from Devices\" turned on in the Meta app).",
     "privacy": "Approval happens on Facebook's own site. Your password never reaches us, and access is limited to the Pages you pick. For a personal profile we only receive the name and ID; posting is done through Pages."
+  },
+  "videoApps": {
+    "title": "YouTube and TikTok for customers",
+    "subtitle": "Create one app at Google and one at TikTok, enter their keys here once, and customers connect with one click without entering any keys.",
+    "modes": {
+      "central": {
+        "title": "Central app (one-click connect)",
+        "body": "Your app serves every customer. They just click and approve."
+      },
+      "per_user": {
+        "title": "Each business brings its own keys",
+        "body": "Every customer creates an app and enters keys. More cumbersome."
+      },
+      "off": {
+        "title": "Off",
+        "body": "The platform is not offered to customers."
+      }
+    },
+    "activeCentral": "Active: customers connect in one click",
+    "connected": "Connected businesses: {n}",
+    "redirectLabel": "Redirect URI to paste into the app you created:",
+    "openYoutube": "Open Google Cloud Console",
+    "openTiktok": "Open TikTok for Developers",
+    "clientIdYoutube": "Client ID",
+    "clientIdTiktok": "Client key",
+    "clientSecret": "Client secret",
+    "secretKept": "Secret is saved. Leave empty to keep it.",
+    "audited": "The app passed the platform’s audit",
+    "auditedHint": "Without approval, every customer’s videos are posted as private only. Tick this only once approval was granted.",
+    "quotaNote": "On YouTube all customers share the app’s daily quota (10,000 units); the system plans around that.",
+    "save": "Save",
+    "invalid": "The details entered are not valid",
+    "needKeys": "To switch on one-click connect, enter both the ID and the secret",
+    "saveFailed": "Saving failed. Try again",
+    "savedCentral": "One-click connect is on. Customers can connect",
+    "savedPerUser": "Saved: each business enters its own keys",
+    "savedOff": "The platform is switched off for customers"
   }
 }

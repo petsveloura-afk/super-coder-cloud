@@ -55,4 +55,42 @@ describe("round 4 — YouTube / TikTok connection screen (wiring)", () => {
   it("the old integrations.video keys stay exactly as the round-3 test expects", () => {
     expect(Object.keys((en as { integrations: { video: object } }).integrations.video).sort()).toEqual(["cancelled", "connected", "failed", "forbidden", "invalid", "needsApp", "off", "saveFailed"]);
   });
+
+  describe("the platform admin's one central app (customers connect in one click)", () => {
+    const act = web("app/[locale]/(dashboard)/admin/video-app-actions.ts");
+    const card = web("components/admin/video-apps-card.tsx");
+    const admin = web("app/[locale]/(dashboard)/admin/page.tsx");
+    it("only a platform admin can save it; the secret is sealed, kept when left empty, and never read back", () => {
+      expect(act).toContain("ctx.isPlatformAdmin");
+      expect(act).toContain("sealSecrets");
+      expect(act).toContain("encryptionReady");
+      expect(act).toContain("platform_apps");
+      expect(act).toMatch(/secretEnc = prev\?\.secret_enc/);
+      expect(card).not.toMatch(/clientSecret:\s*v\./);
+    });
+    it("central mode cannot be switched on without both the id and the secret", () => {
+      expect(act).toMatch(/d\.mode === "central" && \(!clientId/);
+      expect(act).toContain("videoApps.needKeys");
+    });
+    it("the admin page shows the card, and the customer tile shows key fields ONLY in per-user mode", () => {
+      expect(admin).toContain("<VideoAppsCard");
+      expect(m).toMatch(/p\.canManage && v\.model === "per_user" \? \(\s*<details/);
+      expect(m).toContain('v.model === "central" || v.hasKeys');
+    });
+    it("the customer flow in central mode uses the admin's app for both start and finish", () => {
+      const o = web("lib/social/video-oauth.ts");
+      expect(o).toContain('m.model === "central" && m.app.clientId');
+      expect(o).toContain('source === "central"');
+      expect(o).toContain("clientSecret = m.app.clientSecret");
+    });
+    it("videoApps texts exist identically in he / en / ar", () => {
+      const k = (d: unknown) => flat((d as { videoApps: unknown }).videoApps).sort();
+      expect(k(he)).toEqual(k(en));
+      expect(k(en)).toEqual(k(ar));
+      const used = [...card.matchAll(/videoApps\.([A-Za-z.]+)/g)].map((x) => x[1]!);
+      const have = new Set(k(en));
+      for (const u of used) if (!u.includes("modes")) expect(have.has(u), `missing videoApps.${u}`).toBe(true);
+      for (const x of [...act.matchAll(/"videoApps\.([A-Za-z]+)"/g)].map((y) => y[1]!)) expect(have.has(x), `missing videoApps.${x}`).toBe(true);
+    });
+  });
 });
