@@ -3,6 +3,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { publicEnv } from "@/lib/env";
 import { sendMediaToConversation, sendToConversation } from "@/lib/channels/send-message";
 import { runAISystem } from "./run-system";
+import { conversationAiMode, humanAnsweredNow, sendHoldIfNeeded } from "./hold";
 import { selfCheckBudgetMs, smartDebounceMs, Timing, withSoftDeadline } from "./speed-core";
 import {
   autopilotInstructions,
@@ -16,7 +17,6 @@ import {
   salesAgentInstructions,
   fallbackMessage,
   welcomeMessage,
-  busyMessage,
   cleanCustomerName,
   commandIntent,
   pickMedia,
@@ -638,23 +638,16 @@ async function handleInboundWithAICore(input: { conversationId: string; messageI
         if (Date.now() + pause > quietUntil + 2_000) break;
         await sleep(pause);
         const quietAgain = await handleInboundWithAI({ conversationId: conv.id as string, retry: true, quietRetry: true });
-        if (quietAgain.replied || quietAgain.reason === "already_answered" || quietAgain.reason === "human_mode" || quietAgain.reason?.startsWith("guard:")) return quietAgain;
+        if (quietAgain.replied || quietAgain.reason === "already_answered" || quietAgain.reason === "human_mode" || quietAgain.reason === "human_answered" || quietAgain.reason?.startsWith("guard:")) return quietAgain;
         wait = null;
       }
     }
     await admin.from("conversations").update({ ai_note: "ai_busy", ai_note_at: new Date().toISOString() }).eq("id", conv.id).then(() => undefined, () => undefined);
-    // wave 9: at most ONE "on it" message per conversation every 15 minutes
-    const { data: recentHold } = await admin
-      .from("messages")
-      .select("id")
-      .eq("conversation_id", conv.id)
-      .eq("direction", "out")
-      .eq("meta->>fallback", "true")
-      .gt("created_at", new Date(Date.now() - 15 * 60_000).toISOString())
-      .limit(1)
-      .maybeSingle();
-    const hold = formatForChannel(busyMessage(locale), ch);
-    if (!recentHold) await sendToConversation(orgId, conv.id as string, hold, undefined, { aiAgentId: agent.id as string, meta: { fallback: true } });
+    // round 4: ONE calm "on it" line, only when it helps — never after a person answered, never twice in 15 minutes, never for a bare "thanks"
+    const holdOut = await sendHoldIfNeeded({ orgId, conversationId: conv.id as string, agentId: agent.id as string, locale, channel: ch, customerText: lastIn });
+    const recentHold = !holdOut.sent;
+    const hold = holdOut.text ?? "";
+    if (holdOut.skipped === "human_answered" || holdOut.skipped === "human_mode") return { replied: false, handoff: false, reason: "human_answered" };
     // wave 9: when a provider frees up soon, answer from this same run instead of waiting for the cron
     // wave 21: a ladder of retries inside this run (the webhook may run 120s) — the real answer follows
     // the hold message within about a minute; the bridge heartbeat (every 30s) covers anything left
@@ -665,7 +658,7 @@ async function handleInboundWithAICore(input: { conversationId: string; messageI
       if (Date.now() + pause > ladderUntil) break;
       await sleep(pause);
       const again = await handleInboundWithAI({ conversationId: conv.id as string, retry: true });
-      if (again.replied || again.reason === "already_answered" || again.reason === "human_mode" || again.reason?.startsWith("guard:")) return again.replied ? again : { replied: !recentHold, handoff: false, reason: again.reason, text: recentHold ? undefined : hold };
+      if (again.replied || again.reason === "already_answered" || again.reason === "human_mode" || again.reason === "human_answered" || again.reason?.startsWith("guard:")) return again.replied ? again : { replied: !recentHold, handoff: false, reason: again.reason, text: recentHold ? undefined : hold };
       waitMs = null;
     }
     return { replied: !recentHold, handoff: false, reason: out.error, text: recentHold ? undefined : hold };
@@ -793,12 +786,11 @@ async function handleInboundWithAICore(input: { conversationId: string; messageI
     }
     if (!tools.text && !tools.handoff) {
       // still nothing: a short "on it" and the safety net answers properly — the agent keeps the conversation
-      const { data: recentHold } = await admin.from("messages").select("id").eq("conversation_id", conv.id).eq("direction", "out").eq("meta->>fallback", "true").gt("created_at", new Date(Date.now() - 15 * 60_000).toISOString()).limit(1).maybeSingle();
       await admin.from("conversations").update({ ai_note: "ai_busy", ai_note_at: new Date().toISOString() }).eq("id", conv.id).then(() => undefined, () => undefined);
       if (input.retry) return { replied: false, handoff: false, reason: "empty_answer" };
-      const hold = formatForChannel(busyMessage(locale), ch);
-      if (!recentHold) await sendToConversation(orgId, conv.id as string, hold, undefined, { aiAgentId: agent.id as string, meta: { fallback: true } });
-      return { replied: !recentHold, handoff: false, reason: "empty_answer", text: recentHold ? undefined : hold };
+      const holdOut = await sendHoldIfNeeded({ orgId, conversationId: conv.id as string, agentId: agent.id as string, locale, channel: ch, customerText: lastIn });
+      if (holdOut.skipped === "human_answered" || holdOut.skipped === "human_mode") return { replied: false, handoff: false, reason: "human_answered" };
+      return { replied: holdOut.sent, handoff: false, reason: "empty_answer", text: holdOut.text };
     }
   }
   void parseAutopilotReply; // (wave 6 parser kept for compatibility; the tools parser is a superset)
@@ -882,7 +874,6 @@ async function handleInboundWithAICore(input: { conversationId: string; messageI
           if (candidate) tools.text = candidate;
           else if (tools.handoff) tools.text = ""; // the agent itself decided to hand over → the normal hand-over message below
           else {
-            const { data: recentHold } = await admin.from("messages").select("id").eq("conversation_id", conv.id).eq("direction", "out").eq("meta->>fallback", "true").gt("created_at", new Date(Date.now() - 15 * 60_000).toISOString()).limit(1).maybeSingle();
             await admin.from("conversations").update({ ai_note: "ai_busy", ai_note_at: new Date().toISOString() }).eq("id", conv.id).then(() => undefined, () => undefined);
             try {
               const { notifyHeldMessage } = await import("@/lib/channels/send-message");
@@ -891,9 +882,9 @@ async function handleInboundWithAICore(input: { conversationId: string; messageI
               /* the owners' note is best effort */
             }
             if (input.retry) return { replied: false, handoff: false, reason: "empty_answer" };
-            const hold = formatForChannel(busyMessage(locale), ch);
-            if (!recentHold) await sendToConversation(orgId, conv.id as string, hold, undefined, { aiAgentId: agent.id as string, meta: { fallback: true } });
-            return { replied: !recentHold, handoff: false, reason: "empty_answer", text: recentHold ? undefined : hold };
+            const holdOut = await sendHoldIfNeeded({ orgId, conversationId: conv.id as string, agentId: agent.id as string, locale, channel: ch, customerText: lastIn });
+            if (holdOut.skipped === "human_answered" || holdOut.skipped === "human_mode") return { replied: false, handoff: false, reason: "human_answered" };
+            return { replied: holdOut.sent, handoff: false, reason: "empty_answer", text: holdOut.text };
           }
         }
       }
@@ -911,6 +902,12 @@ async function handleInboundWithAICore(input: { conversationId: string; messageI
     }
   } catch {
     /* the reply goes out as it was */
+  }
+  // round 4: a person answered, or took the conversation, while this answer was being written → the agent stays silent
+  if ((await humanAnsweredNow(conv.id as string)) || (await conversationAiMode(conv.id as string).then((m) => m !== null && m !== "auto"))) {
+    const { stopTyping } = await import("./typing");
+    stopTyping(conv.id as string);
+    return { replied: false, handoff: false, reason: "human_answered" };
   }
   const text = formatForChannel(tools.text || handoffMessage(locale), ch);
   timing.mark("check");

@@ -4,6 +4,7 @@
  * build the prompt, the conversation history, detect handoff requests and
  * filter automatic e-mails that must never get an automatic answer.
  */
+import { holdMessage } from "./hold-core";
 
 export const AUTOPILOT_CHANNELS = ["web", "telegram", "whatsapp", "whatsapp_qr", "sms", "email", "telegram_user", "messenger", "instagram"] as const;
 export type AutopilotChannel = (typeof AUTOPILOT_CHANNELS)[number];
@@ -496,11 +497,9 @@ export function commandIntent(text: string, locale: string): { kind: "start" | "
   return { kind: "text", text: map[cmd] ?? (t.replace(/^\/\w+(?:@\w+)?/, "").trim() || t) };
 }
 
-/** Polite "I'm on it" when the AI is busy — the safety net answers properly within minutes. */
+/** Polite "I'm on it" when the AI is busy — one calm line (see hold-core.ts for when it may be sent at all). */
 export function busyMessage(locale: string): string {
-  if (locale === "en") return "Got it! 🙏 I'm checking this for you and will answer here in a moment.";
-  if (locale === "ar") return "تم الاستلام! 🙏 أتحقق من ذلك وسأرد عليك هنا خلال لحظات.";
-  return "קיבלתי! 🙏 אני בודק את זה ואחזור אליך כאן תוך רגע.";
+  return holdMessage(locale);
 }
 
 export { DEFAULT_RESUME_MINUTES } from "./resume";
