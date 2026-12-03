@@ -57,6 +57,15 @@ export async function publishDuePosts(budgetMs = 20_000): Promise<{ claimed: num
     const results: Record<string, unknown> = {};
     let ok = 0;
     for (const platform of p.platforms as ("facebook" | "instagram")[]) {
+      // round 3 (additive): YouTube / TikTok are published by their own module — scheduling, retries and the
+      // published / partial / failed status below are shared with every other platform
+      if ((platform as string) === "youtube" || (platform as string) === "tiktok") {
+        const { publishVideoPlatform } = await import("./video-publish");
+        const vr = await publishVideoPlatform(p, platform as unknown as "youtube" | "tiktok", outgoingText(p.body, p.source));
+        results[platform] = vr;
+        if (vr.ok) ok++;
+        continue;
+      }
       const accId = byKind.get(platform === "instagram" ? "instagram" : "messenger");
       const acc = accId ? await loadAccountById(accId) : null;
       if (!acc?.secrets.page_token) {

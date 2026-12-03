@@ -43,6 +43,7 @@ export const CLOCK_JOBS: ClockJob[] = [
   { name: "agents", path: "/api/cron/agents", everyMs: 10 * m, firstMs: 125 * s, method: "POST", timeoutMs: 75 * s },
   { name: "billing-sweep", path: "/api/billing/sweep", everyMs: 60 * m, firstMs: 140 * s, method: "POST", timeoutMs: 70 * s },
   { name: "keepalive", path: "/api/keepalive", everyMs: 6 * 60 * m, firstMs: 155 * s, method: "GET", timeoutMs: 60 * s },
+  { name: "video", path: "/api/cron/video", everyMs: 2 * m, firstMs: 170 * s, method: "POST", timeoutMs: 60 * s },
 ];
 
 export type Env = Record<string, string | undefined>;

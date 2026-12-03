@@ -1,0 +1,152 @@
+import "server-only";
+import {
+  classifyVideoError,
+  parseTiktokPublishId,
+  parseTiktokUser,
+  parseYoutubeChannel,
+  parseYoutubeVideoId,
+  tiktokCommentListUrl,
+  tiktokCommentReplyUrl,
+  tiktokPublishInitBody,
+  tiktokPublishInitUrl,
+  tiktokUserInfoUrl,
+  youtubeChannelUrl,
+  youtubeModerationUrl,
+  youtubeReplyBody,
+  youtubeReplyUrl,
+  youtubeThreadsUrl,
+  youtubeUploadInitBody,
+  youtubeUploadInitUrl,
+  youtubeWatchUrl,
+  type VideoErrorKind,
+} from "./video-api-core";
+import { parseTiktokComments, parseYoutubeCommentThreads, type NormalizedComment, type VideoPlatform } from "./video-platforms-core";
+
+/** Round 3 — the only module that talks to YouTube / TikTok over the network. Never throws; always { ok, … }. */
+export interface VideoCall {
+  ok: boolean;
+  status: number;
+  json: unknown;
+  error?: string;
+  kind?: VideoErrorKind;
+}
+
+const MAX_VIDEO_BYTES = 256 * 1024 * 1024;
+
+async function call(platform: VideoPlatform, url: string, token: string, init: { method?: "GET" | "POST"; json?: unknown; timeoutMs?: number } = {}): Promise<VideoCall> {
+  try {
+    const res = await fetch(url, {
+      method: init.method ?? (init.json !== undefined ? "POST" : "GET"),
+      headers: { Authorization: `Bearer ${token}`, ...(init.json !== undefined ? { "Content-Type": "application/json; charset=UTF-8" } : {}) },
+      body: init.json !== undefined ? JSON.stringify(init.json) : undefined,
+      signal: AbortSignal.timeout(init.timeoutMs ?? 15_000),
+      cache: "no-store",
+    });
+    const json = await res.json().catch(() => null);
+    // TikTok answers HTTP 200 with { error: { code: "ok" } } on success
+    const tiktokErr = platform === "tiktok" ? (json as { error?: { code?: string; message?: string } } | null)?.error : undefined;
+    const failed = !res.ok || Boolean(platform === "youtube" ? (json as { error?: unknown } | null)?.error : tiktokErr && tiktokErr.code && tiktokErr.code !== "ok");
+    if (!failed) return { ok: true, status: res.status, json };
+    const msg = (json as { error?: { message?: string } } | null)?.error?.message ?? tiktokErr?.message ?? `HTTP ${res.status}`;
+    return { ok: false, status: res.status, json, error: String(msg).slice(0, 300), kind: classifyVideoError(platform, res.status, json) };
+  } catch (e) {
+    return { ok: false, status: 0, json: null, error: (e as Error).message, kind: "transient" };
+  }
+}
+
+/* ------------------------------------------------------------------ YouTube */
+
+export async function youtubeMyChannel(token: string): Promise<{ ok: boolean; channel?: { id: string; title: string; handle: string | null }; error?: string; kind?: VideoErrorKind }> {
+  const r = await call("youtube", youtubeChannelUrl(), token);
+  if (!r.ok) return { ok: false, error: r.error, kind: r.kind };
+  const channel = parseYoutubeChannel(r.json);
+  return channel ? { ok: true, channel } : { ok: false, error: "no_channel", kind: "invalid" };
+}
+
+export async function youtubeListComments(token: string, channelId: string, pageToken?: string): Promise<{ ok: boolean; comments: NormalizedComment[]; next: string | null; error?: string; kind?: VideoErrorKind }> {
+  const r = await call("youtube", youtubeThreadsUrl(channelId, pageToken), token);
+  if (!r.ok) return { ok: false, comments: [], next: null, error: r.error, kind: r.kind };
+  const p = parseYoutubeCommentThreads(r.json);
+  return { ok: true, comments: p.comments, next: p.nextPageToken };
+}
+
+/** a reply goes under the TOP-LEVEL comment (YouTube has two levels only) */
+export async function youtubeReply(token: string, topLevelId: string, text: string): Promise<{ ok: boolean; id?: string; error?: string; kind?: VideoErrorKind }> {
+  const r = await call("youtube", youtubeReplyUrl(), token, { json: youtubeReplyBody(topLevelId, text) });
+  return r.ok ? { ok: true, id: (r.json as { id?: string } | null)?.id } : { ok: false, error: r.error, kind: r.kind };
+}
+
+export async function youtubeModerate(token: string, commentId: string, status: "heldForReview" | "rejected" | "published"): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const res = await fetch(youtubeModerationUrl(commentId, status), { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Length": "0" }, signal: AbortSignal.timeout(15_000), cache: "no-store" });
+    return res.status === 204 || res.ok ? { ok: true } : { ok: false, error: `HTTP ${res.status}` };
+  } catch (e) {
+    return { ok: false, error: (e as Error).message };
+  }
+}
+
+/**
+ * Resumable upload: the source video is streamed (never held whole in memory) from the public https address
+ * straight into YouTube's upload session. Needs the source's Content-Length (max 256 MB).
+ */
+export async function youtubeUpload(token: string, p: { videoUrl: string; title: string; description: string; privacy: string; lang?: string }): Promise<{ ok: boolean; id?: string; url?: string; error?: string; kind?: VideoErrorKind }> {
+  try {
+    const { fetchPublicHttps } = await import("@/lib/net/safe-fetch");
+    const src = await fetchPublicHttps(p.videoUrl, { signal: AbortSignal.timeout(55_000), cache: "no-store" });
+    if (!src.ok || !src.body) return { ok: false, error: `video_fetch_failed_${src.status}`, kind: "invalid" };
+    const len = Number(src.headers.get("content-length"));
+    if (!Number.isFinite(len) || len <= 0) return { ok: false, error: "video_length_unknown", kind: "invalid" };
+    if (len > MAX_VIDEO_BYTES) return { ok: false, error: "video_too_large", kind: "invalid" };
+    const ctype = (src.headers.get("content-type") ?? "").startsWith("video/") ? (src.headers.get("content-type") as string) : "video/mp4";
+    const init = await fetch(youtubeUploadInitUrl(), {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json; charset=UTF-8", "X-Upload-Content-Length": String(len), "X-Upload-Content-Type": ctype },
+      body: JSON.stringify(youtubeUploadInitBody(p.title, p.description, p.privacy, p.lang)),
+      signal: AbortSignal.timeout(15_000),
+      cache: "no-store",
+    });
+    if (!init.ok) {
+      const j = await init.json().catch(() => null);
+      return { ok: false, error: (j as { error?: { message?: string } } | null)?.error?.message ?? `HTTP ${init.status}`, kind: classifyVideoError("youtube", init.status, j) };
+    }
+    const session = init.headers.get("location");
+    if (!session) return { ok: false, error: "no_upload_session", kind: "transient" };
+    const put = await fetch(session, { method: "PUT", headers: { "Content-Length": String(len), "Content-Type": ctype }, body: src.body, duplex: "half", signal: AbortSignal.timeout(58_000), cache: "no-store" } as RequestInit & { duplex: "half" });
+    const json = await put.json().catch(() => null);
+    if (!put.ok) return { ok: false, error: (json as { error?: { message?: string } } | null)?.error?.message ?? `HTTP ${put.status}`, kind: classifyVideoError("youtube", put.status, json) };
+    const id = parseYoutubeVideoId(json);
+    return id ? { ok: true, id, url: youtubeWatchUrl(id) } : { ok: false, error: "no_video_id", kind: "unknown" };
+  } catch (e) {
+    return { ok: false, error: (e as Error).message, kind: "transient" };
+  }
+}
+
+/* ------------------------------------------------------------------ TikTok */
+
+export async function tiktokMe(token: string): Promise<{ ok: boolean; user?: { openId: string; name: string; username: string | null }; error?: string; kind?: VideoErrorKind }> {
+  const r = await call("tiktok", tiktokUserInfoUrl(), token);
+  if (!r.ok) return { ok: false, error: r.error, kind: r.kind };
+  const user = parseTiktokUser(r.json);
+  return user ? { ok: true, user } : { ok: false, error: "no_user", kind: "invalid" };
+}
+
+/** Direct Post by URL — the video address must sit on a domain verified in the TikTok developer portal */
+export async function tiktokPublishFromUrl(token: string, p: { videoUrl: string; caption: string; privacyLevel: string }): Promise<{ ok: boolean; id?: string; error?: string; kind?: VideoErrorKind }> {
+  const r = await call("tiktok", tiktokPublishInitUrl(), token, { json: tiktokPublishInitBody(p.caption, p.privacyLevel, p.videoUrl) });
+  if (!r.ok) return { ok: false, error: r.error, kind: r.kind };
+  const id = parseTiktokPublishId(r.json);
+  return id ? { ok: true, id } : { ok: false, error: "no_publish_id", kind: "unknown" };
+}
+
+/** UNVERIFIED: TikTok Business API comments (needs the separate approval). Failure is normal and reported, never thrown. */
+export async function tiktokListComments(token: string, businessId: string, videoId: string, cursor?: string): Promise<{ ok: boolean; comments: NormalizedComment[]; cursor: string | null; hasMore: boolean; error?: string; kind?: VideoErrorKind }> {
+  const r = await call("tiktok", tiktokCommentListUrl(businessId, videoId, cursor), token);
+  if (!r.ok) return { ok: false, comments: [], cursor: null, hasMore: false, error: r.error, kind: r.kind };
+  const p = parseTiktokComments(r.json, videoId);
+  return { ok: true, comments: p.comments, cursor: p.cursor, hasMore: p.hasMore };
+}
+
+export async function tiktokReply(token: string, businessId: string, videoId: string, commentId: string, text: string): Promise<{ ok: boolean; error?: string }> {
+  const r = await call("tiktok", tiktokCommentReplyUrl(), token, { json: { business_id: businessId, video_id: videoId, comment_id: commentId, text: text.slice(0, 150) } });
+  return r.ok ? { ok: true } : { ok: false, error: r.error };
+}

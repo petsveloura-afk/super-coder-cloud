@@ -2054,6 +2054,16 @@
       "connected": "Instagram connected ✓ @{ig}",
       "failed": "Connecting Instagram failed: {detail}",
       "personal": "This is a personal Instagram account. A professional account (business or creator) is needed — in the app: Settings → Account type → switch to professional."
+    },
+    "video": {
+      "connected": "Connected",
+      "cancelled": "Connection cancelled",
+      "failed": "The connection failed. You can try again",
+      "needsApp": "Enter your app keys first",
+      "forbidden": "You are not allowed to manage connections",
+      "off": "This platform is currently switched off by the platform admin",
+      "invalid": "The details entered are not valid",
+      "saveFailed": "Saving failed. Please try again"
     }
   },
   "public": {
