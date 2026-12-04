@@ -160,7 +160,7 @@ export async function tiktokWaitStatus(token: string, publishId: string, waitMs 
   return { state: "pending", reason: last };
 }
 
-export async function tiktokPublishFile(token: string, p: { videoUrl: string; caption: string; privacyLevel: string }): Promise<{ ok: boolean; id?: string; error?: string; kind?: VideoErrorKind; note?: string }> {
+export async function tiktokPublishFile(token: string, p: { videoUrl: string; caption: string; privacyLevel: string }): Promise<{ ok: boolean; id?: string; error?: string; kind?: VideoErrorKind; note?: string; status?: string }> {
   try {
     const { fetchPublicHttps } = await import("@/lib/net/safe-fetch");
     const src = await fetchPublicHttps(p.videoUrl, { signal: AbortSignal.timeout(40_000), cache: "no-store" });
@@ -175,6 +175,7 @@ export async function tiktokPublishFile(token: string, p: { videoUrl: string; ca
     if (norm && normalized) bytes = Buffer.from(norm);
     // wave 65 — smart ladder for an app TikTok has not audited yet: asked privacy → private (SELF_ONLY) → TikTok drafts inbox
     let note: string | undefined;
+    let viaInbox = false;
     let init = await call("tiktok", tiktokPublishInitUrl(), token, { json: tiktokFileInitBody(p.caption, p.privacyLevel, bytes.length), timeoutMs: 20_000 });
     if (!init.ok && isTiktokUnauditedError(init.code, init.error) && p.privacyLevel !== "SELF_ONLY") {
       init = await call("tiktok", tiktokPublishInitUrl(), token, { json: tiktokFileInitBody(p.caption, "SELF_ONLY", bytes.length), timeoutMs: 20_000 });
@@ -185,7 +186,7 @@ export async function tiktokPublishFile(token: string, p: { videoUrl: string; ca
       const inbox = await call("tiktok", tiktokInboxInitUrl(), token, { json: tiktokInboxInitBody(bytes.length), timeoutMs: 20_000 });
       if (inbox.ok) {
         init = inbox;
-        note = "tiktok_saved_to_drafts";
+        viaInbox = true;
       }
     }
     if (!init.ok) return { ok: false, error: init.error, kind: init.kind };
@@ -206,16 +207,19 @@ export async function tiktokPublishFile(token: string, p: { videoUrl: string; ca
       if (put.status !== 201 && put.status !== 206 && !put.ok) return { ok: false, error: `tiktok_upload_${put.status}`, kind: put.status >= 500 ? "transient" : "invalid" };
     }
     const st = await tiktokWaitStatus(token, id);
+    // wave 68 — the result states only what TikTok itself reported, and the status is logged for diagnosis
+    console.info("[tiktok] publish", JSON.stringify({ publish_id: id, via: viaInbox ? "inbox" : "direct", state: st.state, status: st.reason ?? null, privacy: p.privacyLevel }));
     if (st.state === "failed") return { ok: false, error: `tiktok_processing_failed: ${st.reason}`, kind: "invalid" };
-    if (st.state === "inbox" && !note) note = "tiktok_saved_to_drafts";
-    return { ok: true, id, ...(note ? { note } : {}) };
+    if (st.state === "inbox") note = "tiktok_saved_to_drafts";
+    else if (st.state === "pending") note = "tiktok_pending";
+    return { ok: true, id, ...(note ? { note } : {}), status: st.reason ?? st.state };
   } catch (e) {
     return { ok: false, error: (e as Error).message, kind: "transient" };
   }
 }
 
 /** Direct Post by URL — the video address must sit on a domain verified in the TikTok developer portal (kept as the second try) */
-export async function tiktokPublishFromUrl(token: string, p: { videoUrl: string; caption: string; privacyLevel: string }): Promise<{ ok: boolean; id?: string; error?: string; kind?: VideoErrorKind; note?: string }> {
+export async function tiktokPublishFromUrl(token: string, p: { videoUrl: string; caption: string; privacyLevel: string }): Promise<{ ok: boolean; id?: string; error?: string; kind?: VideoErrorKind; note?: string; status?: string }> {
   // wave 64: the file upload first (works without a verified domain); the URL way only if that one could not even start
   const viaFile = await tiktokPublishFile(token, p);
   if (viaFile.ok || !/^(video_fetch_failed|no_upload_url)/.test(viaFile.error ?? "")) return viaFile;
