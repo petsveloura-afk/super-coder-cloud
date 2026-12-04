@@ -171,8 +171,8 @@ export async function tiktokPublishFile(token: string, p: { videoUrl: string; ca
     // wave 67: TikTok needs a steady 23-60 fps — the video is made into a constant-30-fps H.264 MP4 first (the original is sent if that is not possible)
     const { normalizeVideoForTiktok } = await import("./video-normalize");
     const norm = await normalizeVideoForTiktok(bytes);
-    if (norm && norm.length <= MAX_VIDEO_BYTES) bytes = norm;
-    const normalized = Boolean(norm && bytes === norm);
+    const normalized = Boolean(norm && norm.length <= MAX_VIDEO_BYTES);
+    if (norm && normalized) bytes = Buffer.from(norm);
     // wave 65 — smart ladder for an app TikTok has not audited yet: asked privacy → private (SELF_ONLY) → TikTok drafts inbox
     let note: string | undefined;
     let init = await call("tiktok", tiktokPublishInitUrl(), token, { json: tiktokFileInitBody(p.caption, p.privacyLevel, bytes.length), timeoutMs: 20_000 });
