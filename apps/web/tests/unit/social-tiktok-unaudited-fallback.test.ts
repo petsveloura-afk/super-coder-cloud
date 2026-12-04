@@ -17,3 +17,15 @@ describe("wave 65 — TikTok unaudited app fallbacks", () => {
     expect(classifyPublishError("Please review our URL ownership verification rules")).toBe("permission");
   });
 });
+
+import { FFMPEG_NORMALIZE_ARGS } from "@/lib/social/video-normalize";
+describe("wave 67 — TikTok frame-rate normalisation", () => {
+  it("forces a constant 30 fps H.264 MP4 with even sizes", () => {
+    const a = FFMPEG_NORMALIZE_ARGS("in", "out.mp4").join(" ");
+    expect(a).toContain("fps=30");
+    expect(a).toContain("cfr");
+    expect(a).toContain("libx264");
+    expect(a).toContain("yuv420p");
+    expect(a).toContain("+faststart");
+  });
+});

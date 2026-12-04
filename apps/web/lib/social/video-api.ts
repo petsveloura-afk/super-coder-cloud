@@ -165,9 +165,14 @@ export async function tiktokPublishFile(token: string, p: { videoUrl: string; ca
     const { fetchPublicHttps } = await import("@/lib/net/safe-fetch");
     const src = await fetchPublicHttps(p.videoUrl, { signal: AbortSignal.timeout(40_000), cache: "no-store" });
     if (!src.ok) return { ok: false, error: `video_fetch_failed_${src.status}`, kind: "invalid" };
-    const bytes = Buffer.from(await src.arrayBuffer());
+    let bytes = Buffer.from(await src.arrayBuffer());
     if (bytes.length < 1000) return { ok: false, error: "video_empty", kind: "invalid" };
     if (bytes.length > MAX_VIDEO_BYTES) return { ok: false, error: "video_too_large", kind: "invalid" };
+    // wave 67: TikTok needs a steady 23-60 fps — the video is made into a constant-30-fps H.264 MP4 first (the original is sent if that is not possible)
+    const { normalizeVideoForTiktok } = await import("./video-normalize");
+    const norm = await normalizeVideoForTiktok(bytes);
+    if (norm && norm.length <= MAX_VIDEO_BYTES) bytes = norm;
+    const normalized = Boolean(norm && bytes === norm);
     // wave 65 — smart ladder for an app TikTok has not audited yet: asked privacy → private (SELF_ONLY) → TikTok drafts inbox
     let note: string | undefined;
     let init = await call("tiktok", tiktokPublishInitUrl(), token, { json: tiktokFileInitBody(p.caption, p.privacyLevel, bytes.length), timeoutMs: 20_000 });
@@ -187,7 +192,7 @@ export async function tiktokPublishFile(token: string, p: { videoUrl: string; ca
     const id = parseTiktokPublishId(init.json);
     const uploadUrl = parseTiktokUploadUrl(init.json);
     if (!id || !uploadUrl) return { ok: false, error: "no_upload_url", kind: "unknown" };
-    const ctype = (src.headers.get("content-type") ?? "").startsWith("video/") ? (src.headers.get("content-type") as string) : "video/mp4";
+    const ctype = normalized ? "video/mp4" : (src.headers.get("content-type") ?? "").startsWith("video/") ? (src.headers.get("content-type") as string) : "video/mp4";
     for (const r of tiktokChunkPlan(bytes.length).ranges) {
       const part = bytes.subarray(r.start, r.end + 1);
       const put = await fetch(uploadUrl, {
