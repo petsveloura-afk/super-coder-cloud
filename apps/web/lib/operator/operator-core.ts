@@ -8,6 +8,8 @@
  * Nothing here talks to the database or the model.
  */
 
+import { NETWORKS, networkGuide } from "@/lib/social/networks-core";
+
 export const OP_TOOLS = [
   "create_contact",
   "update_contact",
@@ -248,6 +250,8 @@ export function operatorSystemPrompt(c: OperatorContext): string {
     "- schedule_message → contact, text(the exact message to send the customer), at(YYYY-MM-DDTHH:mm; omit = in a few minutes)",
     "- draft_campaign → name, channel, body(the full message), subject(email only), status(audience: lead|qualified|customer|inactive), tags(comma separated)",
     "- draft_post → body(the full social post), when(YYYY-MM-DDTHH:mm), platforms(any of: facebook, instagram, tiktok, youtube — comma separated — or \"all\" for every connected network), image_url, video_url   (TikTok and YouTube are real publishing networks: \"post on TikTok\" / \"upload to YouTube\" / \"post everywhere\" is a draft_post with those platforms; they need a video, Instagram needs a picture or a video — a video can be added later, so still plan the action. If the person names no network use \"facebook\")",
+    // wave 64: every agent writes a post the way its network works (one shared playbook)
+    `When you write the body of a draft_post, follow the rules of its network(s):\n${networkGuide(NETWORKS)}`,
     c.business ? `The business is "${c.business}". When the person asks for a social post without giving its text, write a short, professional, ready-to-publish post for this business in the right language — never invent prices, discounts, dates or facts.` : "",
     `Write every text the customer will read (messages, campaign and post bodies) in ${LANG[c.lang]}, ready to send, natural and professional.`,
     `"reply": one or two short sentences in ${LANG[c.lang]} that tell the user what you are going to do (or what is missing).`,

@@ -4,6 +4,7 @@
  * royalty-free and exactly as long as the video. Never throws: returns null where the browser has no WebAudio.
  */
 import type { MoodSpec, NoteEvent } from "./storyboard-core";
+import type { SfxEvent } from "./video-plan-core";
 
 export interface MusicHandle {
   /** the audio track(s) to add to the recorded stream */
@@ -15,7 +16,7 @@ export interface MusicHandle {
 
 type AudioCtor = typeof AudioContext;
 
-export function createMusic(events: NoteEvent[], spec: MoodSpec, seconds: number): MusicHandle | null {
+export function createMusic(events: NoteEvent[], spec: MoodSpec, seconds: number, sfx: SfxEvent[] = []): MusicHandle | null {
   if (typeof window === "undefined") return null;
   const AC: AudioCtor | undefined = window.AudioContext ?? (window as unknown as { webkitAudioContext?: AudioCtor }).webkitAudioContext;
   if (!AC) return null;
@@ -94,12 +95,55 @@ export function createMusic(events: NoteEvent[], spec: MoodSpec, seconds: number
       nodes.push(o);
     };
 
+    // wave 64 — sound effects: whoosh at the cuts, hit on the opening / call to action, riser before the call to action, pop on the key word
+    const playSfx = (e: SfxEvent, t0: number) => {
+      const at = t0 + e.t;
+      const g = ctx.createGain();
+      g.connect(master);
+      if (e.kind === "whoosh" || e.kind === "riser") {
+        const src = ctx.createBufferSource();
+        src.buffer = noise;
+        src.loop = true;
+        const bp = ctx.createBiquadFilter();
+        bp.type = "bandpass";
+        bp.Q.value = e.kind === "riser" ? 4 : 1.4;
+        bp.frequency.setValueAtTime(e.kind === "riser" ? 400 : 300, at);
+        bp.frequency.exponentialRampToValueAtTime(e.kind === "riser" ? 6000 : 4200, at + e.d);
+        g.gain.setValueAtTime(0.0001, at);
+        g.gain.linearRampToValueAtTime(e.g, at + e.d * (e.kind === "riser" ? 0.95 : 0.5));
+        g.gain.linearRampToValueAtTime(0.0001, at + e.d + (e.kind === "riser" ? 0.05 : 0));
+        src.connect(bp).connect(g);
+        src.start(at);
+        src.stop(at + e.d + 0.1);
+        nodes.push(src);
+        return;
+      }
+      const o = ctx.createOscillator();
+      o.type = "sine";
+      if (e.kind === "hit") {
+        o.frequency.setValueAtTime(120, at);
+        o.frequency.exponentialRampToValueAtTime(38, at + e.d);
+        g.gain.setValueAtTime(e.g, at);
+        g.gain.exponentialRampToValueAtTime(0.0001, at + e.d);
+      } else {
+        o.frequency.setValueAtTime(620, at);
+        o.frequency.exponentialRampToValueAtTime(980, at + e.d);
+        g.gain.setValueAtTime(e.g, at);
+        g.gain.exponentialRampToValueAtTime(0.0001, at + e.d);
+      }
+      o.connect(g);
+      o.start(at);
+      o.stop(at + e.d + 0.05);
+      nodes.push(o);
+    };
+
     return {
       stream: dest.stream,
       start: () => {
         void ctx.resume();
         const t0 = ctx.currentTime + 0.05;
         for (const e of events) play(e, t0);
+        for (const e of sfx) playSfx(e, t0);
         // fade the whole track out in the last second
         master.gain.setValueAtTime(0.85, t0 + Math.max(0, seconds - 1));
         master.gain.linearRampToValueAtTime(0.0001, t0 + seconds);

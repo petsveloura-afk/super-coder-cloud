@@ -118,3 +118,33 @@ export function toPublishKind(k: VideoErrorKind): "permission" | "token" | "tran
   if (k === "transient") return "transient";
   return "other";
 }
+
+/* ------------------------------------------------------------------ wave 64 — TikTok direct file upload */
+
+/**
+ * "Direct Post by URL" only works for a video address on a domain verified in the TikTok developer portal — a storage address never is, so such
+ * posts were refused. "Direct Post by FILE_UPLOAD" has no such rule: the video bytes are sent to TikTok in chunks.
+ * TikTok's chunk rules: a video up to 64 MB goes in ONE chunk; a bigger one in chunks of 5–64 MB where the last chunk takes the remainder.
+ */
+export function tiktokChunkPlan(size: number): { chunkSize: number; total: number; ranges: { start: number; end: number }[] } {
+  const n = Math.max(1, Math.floor(size));
+  const MB = 1024 * 1024;
+  const chunkSize = n <= 64 * MB ? n : 32 * MB;
+  const total = Math.max(1, Math.floor(n / chunkSize));
+  const ranges: { start: number; end: number }[] = [];
+  for (let i = 0; i < total; i++) ranges.push({ start: i * chunkSize, end: i === total - 1 ? n - 1 : (i + 1) * chunkSize - 1 });
+  return { chunkSize, total, ranges };
+}
+
+export function tiktokFileInitBody(caption: string, privacyLevel: string, size: number) {
+  const plan = tiktokChunkPlan(size);
+  return {
+    post_info: { title: caption.slice(0, 2200), privacy_level: privacyLevel, disable_comment: false, disable_duet: false, disable_stitch: false },
+    source_info: { source: "FILE_UPLOAD", video_size: Math.floor(size), chunk_size: plan.chunkSize, total_chunk_count: plan.total },
+  };
+}
+
+export const parseTiktokUploadUrl = (json: unknown): string | null => {
+  const u = (json as { data?: { upload_url?: unknown } } | null)?.data?.upload_url;
+  return typeof u === "string" && /^https:\/\//.test(u) ? u : null;
+};

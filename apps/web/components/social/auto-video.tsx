@@ -9,6 +9,8 @@ import { MOTION_PALETTES, baseMime, canvasSize, pickRecorderType, type MotionAsp
 import { buildMusic, buildStoryboard, pickMood, sceneAt, seedFrom, videoSeconds } from "@/lib/social/storyboard-core";
 import { createMusic } from "@/lib/social/music-engine";
 import { drawFrame, putBlob, type Opts } from "@/components/social/motion-studio";
+import { FreeVideoStudio } from "@/components/social/free-video-studio";
+import { AiVideoPanel } from "@/components/social/ai-video-panel";
 import { aiImageProAction, createMediaUploadAction } from "@/app/[locale]/(dashboard)/social/studio-actions";
 
 /**
@@ -30,7 +32,7 @@ const loadImage = (src: string): Promise<HTMLImageElement | null> =>
 
 const AUDIO_TYPES = ["video/mp4;codecs=avc1.42E01E,mp4a.40.2", "video/mp4;codecs=avc1,mp4a.40.2", "video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus"];
 
-export function AutoVideoPanel(p: { body: string; image: string; brand?: string; aspect: MotionAspect; hasVideo: boolean; onVideo: (url: string) => void; onImage?: (url: string) => void }) {
+function QuickAutoVideo(p: { body: string; image: string; brand?: string; aspect: MotionAspect; hasVideo: boolean; onVideo: (url: string) => void; onImage?: (url: string) => void }) {
   const { t, locale } = useI18n();
   const [music, setMusic] = useState(true);
   const [busy, setBusy] = useState<null | { phase: "pics" | "rec" | "up"; n: number; total?: number }>(null);
@@ -168,3 +170,28 @@ export function AutoVideoPanel(p: { body: string; image: string; brand?: string;
   );
 }
 
+
+/**
+ * Wave 64 — the editor's video maker for TikTok / YouTube posts, three ways to make the video:
+ *   free      the professional studio — no credits (a few free videos a month, admin unlimited)
+ *   pictures  the quick maker with AI pictures (uses image credits) — the wave 63 way, unchanged
+ *   credits   the AI video engine (credits)
+ */
+export function AutoVideoPanel(p: { body: string; image: string; brand?: string; aspect: MotionAspect; hasVideo: boolean; onVideo: (url: string) => void; onImage?: (url: string) => void }) {
+  const { t } = useI18n();
+  const [mode, setMode] = useState<"free" | "pictures" | "credits">("free");
+  return (
+    <div className="space-y-2 rounded-xl border border-accent/30 bg-surface/60 p-3 text-[13px]" data-testid="auto-video">
+      <div className="flex flex-wrap gap-1.5" role="tablist" aria-label={t("social.autoVideo.title")}>
+        {(["free", "pictures", "credits"] as const).map((m) => (
+          <button key={m} type="button" role="tab" aria-selected={mode === m} onClick={() => setMode(m)} className={`rounded-full border px-3 py-1 text-[12.5px] transition ${mode === m ? "border-accent bg-accent-soft font-semibold text-accent" : "border-line text-muted hover:text-fg"}`}>
+            {t(`social.autoVideo.mode_${m}`)}
+          </button>
+        ))}
+      </div>
+      {mode === "free" ? <FreeVideoStudio {...p} onNeedCredits={() => setMode("credits")} /> : null}
+      {mode === "pictures" ? <QuickAutoVideo {...p} /> : null}
+      {mode === "credits" ? <AiVideoPanel body={p.body} ig={p.aspect !== "16:9"} onVideo={p.onVideo} /> : null}
+    </div>
+  );
+}

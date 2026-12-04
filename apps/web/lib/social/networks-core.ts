@@ -217,3 +217,42 @@ export function parseNetworkArg(v: unknown): { requested: Network[]; all: boolea
   const all = parsed.all || text.split(/[\s,;|/+]+/).some((w) => ALL_WORD.test(w.trim()));
   return { requested: normalizeNetworks(text.length ? text : []), all };
 }
+
+/* ------------------------------------------------------------------ wave 64 — what every agent knows about writing for each network */
+
+/** how each network works — the same rules for the operator, the marketing agent, the smart team and the editor */
+export const NETWORK_PLAYBOOK: Record<Network, { format: string; rules: string }> = {
+  facebook: {
+    format: "any (text, picture, video, link)",
+    rules: "conversational and warm, 2-5 short lines, one clear call to action (message / book / link), at most 2 hashtags; a picture or video lifts reach.",
+  },
+  instagram: {
+    format: "picture or video (square / vertical)",
+    rules: "first line is the hook (only ~125 characters show before \"more\"), line breaks for air, 5-10 relevant hashtags at the end, a clear call to action; needs a picture or video.",
+  },
+  tiktok: {
+    format: "vertical 9:16 video, 9-60 seconds",
+    rules: "the first words are a scroll-stopping hook (a question, a number or a promise); caption under 150 visible characters, 3-5 hashtags max; spoken-style, energetic, one idea; needs a video.",
+  },
+  youtube: {
+    format: "video (Shorts: vertical up to 60 seconds; long: 16:9)",
+    rules: "a title under 70 characters that promises the result with the main keyword; the first 2 lines of the description say what the viewer gets; 3-5 keywords/hashtags; needs a video.",
+  },
+};
+
+/** the writing rules of the networks a post goes to, as a short block for an AI prompt ("" when none given) */
+export function networkGuide(nets: readonly Network[]): string {
+  const list = NETWORKS.filter((n) => nets.includes(n));
+  if (!list.length) return "";
+  return ["Write each post the way its network works:", ...list.map((n) => `- ${NETWORK_LABEL[n]} (${NETWORK_PLAYBOOK[n].format}): ${NETWORK_PLAYBOOK[n].rules}`)].join("\n");
+}
+
+/** at most `max` hashtags — the rest of the words stay (a caption with 30 tags looks like spam on TikTok / YouTube) */
+export function limitHashtags(text: string, max: number): string {
+  let seen = 0;
+  return String(text ?? "")
+    .replace(/(^|\s)#[\p{L}\p{N}_]+/gu, (m) => (++seen <= max ? m : ""))
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/[ \t]{2,}/g, " ")
+    .trim();
+}

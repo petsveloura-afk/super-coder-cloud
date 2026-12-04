@@ -114,6 +114,8 @@ export default async function SocialPage({ params }: { params: Promise<{ locale:
         settings={view}
         facebook={acc.find((a) => a.kind === "messenger")?.name ?? null}
         instagram={acc.find((a) => a.kind === "instagram")?.name ?? null}
+        tiktok={acc.find((a) => a.kind === "tiktok")?.name ?? null}
+        youtube={acc.find((a) => a.kind === "youtube")?.name ?? null}
         google={google}
         canReply={ctx.can("inbox.reply")}
         canPost={ctx.can("campaigns.manage")}

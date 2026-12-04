@@ -7,6 +7,9 @@ import {
   parseYoutubeVideoId,
   tiktokCommentListUrl,
   tiktokCommentReplyUrl,
+  tiktokFileInitBody,
+  tiktokChunkPlan,
+  parseTiktokUploadUrl,
   tiktokPublishInitBody,
   tiktokPublishInitUrl,
   tiktokUserInfoUrl,
@@ -130,8 +133,47 @@ export async function tiktokMe(token: string): Promise<{ ok: boolean; user?: { o
   return user ? { ok: true, user } : { ok: false, error: "no_user", kind: "invalid" };
 }
 
-/** Direct Post by URL — the video address must sit on a domain verified in the TikTok developer portal */
+/**
+ * Wave 64 — Direct Post by FILE_UPLOAD: the video is fetched here and sent to TikTok in chunks, so it works for any video address
+ * (no verified domain needed). Never throws.
+ */
+export async function tiktokPublishFile(token: string, p: { videoUrl: string; caption: string; privacyLevel: string }): Promise<{ ok: boolean; id?: string; error?: string; kind?: VideoErrorKind }> {
+  try {
+    const { fetchPublicHttps } = await import("@/lib/net/safe-fetch");
+    const src = await fetchPublicHttps(p.videoUrl, { signal: AbortSignal.timeout(40_000), cache: "no-store" });
+    if (!src.ok) return { ok: false, error: `video_fetch_failed_${src.status}`, kind: "invalid" };
+    const bytes = Buffer.from(await src.arrayBuffer());
+    if (bytes.length < 1000) return { ok: false, error: "video_empty", kind: "invalid" };
+    if (bytes.length > MAX_VIDEO_BYTES) return { ok: false, error: "video_too_large", kind: "invalid" };
+    const init = await call("tiktok", tiktokPublishInitUrl(), token, { json: tiktokFileInitBody(p.caption, p.privacyLevel, bytes.length), timeoutMs: 20_000 });
+    if (!init.ok) return { ok: false, error: init.error, kind: init.kind };
+    const id = parseTiktokPublishId(init.json);
+    const uploadUrl = parseTiktokUploadUrl(init.json);
+    if (!id || !uploadUrl) return { ok: false, error: "no_upload_url", kind: "unknown" };
+    const ctype = (src.headers.get("content-type") ?? "").startsWith("video/") ? (src.headers.get("content-type") as string) : "video/mp4";
+    for (const r of tiktokChunkPlan(bytes.length).ranges) {
+      const part = bytes.subarray(r.start, r.end + 1);
+      const put = await fetch(uploadUrl, {
+        method: "PUT",
+        headers: { "Content-Type": ctype, "Content-Length": String(part.length), "Content-Range": `bytes ${r.start}-${r.end}/${bytes.length}` },
+        body: part,
+        signal: AbortSignal.timeout(50_000),
+        cache: "no-store",
+      });
+      // 201 = the last chunk was accepted, 206 = more chunks are expected
+      if (put.status !== 201 && put.status !== 206 && !put.ok) return { ok: false, error: `tiktok_upload_${put.status}`, kind: put.status >= 500 ? "transient" : "invalid" };
+    }
+    return { ok: true, id };
+  } catch (e) {
+    return { ok: false, error: (e as Error).message, kind: "transient" };
+  }
+}
+
+/** Direct Post by URL — the video address must sit on a domain verified in the TikTok developer portal (kept as the second try) */
 export async function tiktokPublishFromUrl(token: string, p: { videoUrl: string; caption: string; privacyLevel: string }): Promise<{ ok: boolean; id?: string; error?: string; kind?: VideoErrorKind }> {
+  // wave 64: the file upload first (works without a verified domain); the URL way only if that one could not even start
+  const viaFile = await tiktokPublishFile(token, p);
+  if (viaFile.ok || !/^(video_fetch_failed|no_upload_url)/.test(viaFile.error ?? "")) return viaFile;
   const r = await call("tiktok", tiktokPublishInitUrl(), token, { json: tiktokPublishInitBody(p.caption, p.privacyLevel, p.videoUrl) });
   if (!r.ok) return { ok: false, error: r.error, kind: r.kind };
   const id = parseTiktokPublishId(r.json);

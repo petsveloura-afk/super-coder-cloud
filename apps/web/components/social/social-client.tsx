@@ -3,7 +3,7 @@
 import { classifyPublishError, publishHintKey } from "@/lib/social/errors";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { CalendarClock, CalendarDays, Camera, CheckCircle2, Copy, EyeOff, LayoutDashboard, MessageSquareReply, MessagesSquare, Send, Settings2, Sparkles, Star, ThumbsUp, Trash2 } from "lucide-react";
+import { CalendarClock, CalendarDays, Camera, CheckCircle2, Clapperboard, Copy, EyeOff, LayoutDashboard, MessageSquareReply, MessagesSquare, Send, Settings2, Sparkles, Star, ThumbsUp, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { useI18n } from "@/lib/i18n/client";
 import { Badge, Button, Input, Textarea } from "@/components/ui/primitives";
@@ -166,7 +166,7 @@ function CommentCard({ c, canReply }: { c: CommentRow; canReply: boolean }) {
   );
 }
 
-export function PostEditor({ initial, onDone, presetAt, brand }: { initial?: PostRow | null; onDone: () => void; presetAt?: string | null; brand?: string }) {
+export function PostEditor({ initial, onDone, presetAt, brand, connected }: { initial?: PostRow | null; onDone: () => void; presetAt?: string | null; brand?: string; connected?: { facebook: boolean; instagram: boolean; tiktok: boolean; youtube: boolean } }) {
   const { t, locale } = useI18n();
   const router = useRouter();
   const [body, setBody] = useState(initial ? outgoingText(initial.body, initial.source) : "");
@@ -247,6 +247,14 @@ export function PostEditor({ initial, onDone, presetAt, brand }: { initial?: Pos
         <label className="inline-flex items-center gap-2">
           <input type="checkbox" checked={yt} onChange={(e) => setYt(e.target.checked)} data-testid="post-net-youtube" /> YouTube
         </label>
+        {connected && ((tt && !connected.tiktok) || (yt && !connected.youtube) || (fb && !connected.facebook) || (ig && !connected.instagram)) ? (
+          <span className="basis-full text-[12px] text-muted" data-testid="post-net-note">
+            {t("social.networkNote")}{" "}
+            <a href={`/${locale}/integrations#marketplace`} className="font-semibold text-accent hover:underline">
+              {t("social.connectNow")}
+            </a>
+          </span>
+        ) : null}
         <label className="inline-flex items-center gap-2">
           <CalendarClock className="h-4 w-4" />
           <Input type="datetime-local" value={at} onChange={(e) => setAt(e.target.value)} className="h-9 w-auto" aria-label={t("social.when")} />
@@ -605,7 +613,7 @@ function SettingsPanel({ s, google }: { s: SocialSettingsView; google: { connect
   );
 }
 
-export function SocialClient(p: { comments: CommentRow[]; posts: PostRow[]; reviews: ReviewRow[]; settings: SocialSettingsView; facebook: string | null; instagram: string | null; google: { connected: boolean; autoReplyPositive: boolean }; canReply: boolean; canPost: boolean; canSettings: boolean; brain?: BrainView | null }) {
+export function SocialClient(p: { comments: CommentRow[]; posts: PostRow[]; reviews: ReviewRow[]; settings: SocialSettingsView; tiktok?: string | null; youtube?: string | null; facebook: string | null; instagram: string | null; google: { connected: boolean; autoReplyPositive: boolean }; canReply: boolean; canPost: boolean; canSettings: boolean; brain?: BrainView | null }) {
   const { t, locale } = useI18n();
   const [tab, setTab] = useState<Tab>("comments");
   const [editing, setEditing] = useState<PostRow | null | "new">(null);
@@ -638,7 +646,7 @@ export function SocialClient(p: { comments: CommentRow[]; posts: PostRow[]; revi
     { key: "insights", label: t("social.tabs.insights"), show: true },
     { key: "settings", label: t("social.tabs.settings"), show: p.canSettings },
   ];
-  const notConnected = !p.facebook && !p.instagram;
+  const notConnected = !p.facebook && !p.instagram && !p.tiktok && !p.youtube;
   return (
     <section data-testid="social-page">
       <div className="mb-4 flex flex-wrap items-center gap-2 text-[13px]">
@@ -647,6 +655,13 @@ export function SocialClient(p: { comments: CommentRow[]; posts: PostRow[]; revi
         </Badge>
         <Badge tone={p.instagram ? "success" : "neutral"}>
           <Camera className="me-1 inline h-3.5 w-3.5" /> {p.instagram ?? t("social.igNotConnected")}
+        </Badge>
+        {/* wave 64: TikTok / YouTube show whether they are connected, like Facebook and Instagram */}
+        <Badge tone={p.tiktok ? "success" : "neutral"}>
+          <Clapperboard className="me-1 inline h-3.5 w-3.5" /> {p.tiktok ?? t("social.ttNotConnected")}
+        </Badge>
+        <Badge tone={p.youtube ? "success" : "neutral"}>
+          <Clapperboard className="me-1 inline h-3.5 w-3.5" /> {p.youtube ?? t("social.ytNotConnected")}
         </Badge>
         <Badge tone={p.google.connected ? "success" : "neutral"}>
           <Star className="me-1 inline h-3.5 w-3.5" /> {t(p.google.connected ? "social.googleOn" : "social.googleOff")}
@@ -696,7 +711,7 @@ export function SocialClient(p: { comments: CommentRow[]; posts: PostRow[]; revi
       {tab === "posts" ? (
         <div className="space-y-3">
           {editing === "new" ? (
-            <PostEditor initial={null} presetAt={presetAt} brand={p.brain?.brand} onDone={() => { setEditing(null); setPresetAt(null); }} />
+            <PostEditor initial={null} presetAt={presetAt} brand={p.brain?.brand} connected={{ facebook: Boolean(p.facebook), instagram: Boolean(p.instagram), tiktok: Boolean(p.tiktok), youtube: Boolean(p.youtube) }} onDone={() => { setEditing(null); setPresetAt(null); }} />
           ) : (
             <div className="flex flex-wrap items-center gap-2">
               <Button onClick={() => setEditing("new")} data-testid="post-new">
@@ -760,7 +775,7 @@ export function SocialClient(p: { comments: CommentRow[]; posts: PostRow[]; revi
       >
         {editing && editing !== "new" ? (
           <div data-testid="post-edit-dialog">
-            <PostEditor key={editing.id} initial={editing} presetAt={null} brand={p.brain?.brand} onDone={() => setEditing(null)} />
+            <PostEditor key={editing.id} initial={editing} presetAt={null} brand={p.brain?.brand} connected={{ facebook: Boolean(p.facebook), instagram: Boolean(p.instagram), tiktok: Boolean(p.tiktok), youtube: Boolean(p.youtube) }} onDone={() => setEditing(null)} />
           </div>
         ) : null}
       </Dialog>

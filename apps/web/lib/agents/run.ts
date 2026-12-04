@@ -395,6 +395,10 @@ export async function runMarketing(orgId: string, config: Record<string, unknown
   const posts = Math.max(1, Math.min(14, Number(config.posts ?? social?.posts_per_week ?? 3)));
   const autoPublish = Boolean(config.auto_publish ?? social?.auto_publish ?? false);
   const { data: ig } = await admin.from("channel_accounts").select("id").eq("organization_id", orgId).eq("kind", "instagram").maybeSingle();
+  // wave 64: when the owner chose networks for this agent, it writes the way each of them works (no networks chosen = the prompt is unchanged)
+  const { parseNetworkArg: parseNets, networkGuide } = await import("@/lib/social/networks-core");
+  const wantedNets = parseNets(config.networks ?? config.platforms);
+  const guide = wantedNets.all ? networkGuide(["facebook", "instagram", "tiktok", "youtube"]) : networkGuide(wantedNets.requested);
   const raw = await ai(
     org,
     "marketing",
@@ -402,6 +406,7 @@ export async function runMarketing(orgId: string, config: Record<string, unknown
       `You are the social media manager of "${org.name}". Business information:\n${(org.agent?.instructions ?? "").slice(0, 5000)}`,
       social?.brand_voice ? `Brand voice: ${String(social.brand_voice).slice(0, 800)}` : "",
       marketingCopyRules(),
+      guide,
       `Write ${posts} different posts for next week in ${langName(org.locale)}: a mix of value tips, a customer story/benefit, and one clear offer with a call to action (send a message / book). 2-5 short lines each, 1-3 relevant hashtags at the end, emojis sparingly. Never invent prices or facts. Answer ONLY as JSON: [{"text": "...", "platforms": ["facebook"${ig ? ', "instagram"' : ""}]}]`,
     ].filter(Boolean).join("\n\n"),
     "Plan next week's posts.",

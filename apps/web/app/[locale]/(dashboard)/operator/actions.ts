@@ -222,6 +222,8 @@ export async function operatorPlanAction(input: { locale: string; text: string }
   const plan = parsePlan(out.text);
   const sb = await createClient();
   const actions: PlannedAction[] = [];
+  // wave 64: which networks are connected is looked up once for the whole plan (faster with several posts)
+  let haveMemo: ReturnType<typeof connectedSocialNetworks> | null = null;
   for (const [i, a] of plan.actions.entries()) {
     const n = i + 1;
     const pa: PlannedAction = { n, tool: a.tool, args: a.args, warnings: [] };
@@ -266,7 +268,7 @@ export async function operatorPlanAction(input: { locale: string; text: string }
         else if (said.named.length) pa.args = { ...pa.args, platforms: said.named.join(",") };
       }
       const want = parseNetworkArg(pa.args.platforms);
-      const have = await connectedSocialNetworks(sb, ctx.org.id);
+      const have = await (haveMemo ??= connectedSocialNetworks(sb, ctx.org.id));
       const media = postMedia(pa.args);
       const tg = resolvePostTargets({ requested: want.requested, all: want.all, connected: have, media });
       const miss = missingMedia(tg.platforms, media);

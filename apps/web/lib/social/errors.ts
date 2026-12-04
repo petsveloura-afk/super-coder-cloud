@@ -2,12 +2,14 @@
  * Wave 35 — what went wrong when a social post could not be published, in plain classes.
  * Pure (no server-only) so the server publisher, the server action and the UI all agree.
  */
-export type PublishErrorKind = "permission" | "token" | "transient" | "not_connected" | "needs_image" | "telegram_bot" | "other";
+export type PublishErrorKind = "permission" | "token" | "transient" | "not_connected" | "needs_image" | "needs_video" | "telegram_bot" | "other";
 
 export function classifyPublishError(error?: string | null): PublishErrorKind {
   const e = String(error ?? "");
   if (!e) return "other";
   if (/instagram_needs_image/i.test(e)) return "needs_image";
+  // wave 64: TikTok / YouTube without a video (the platform tries to make one first, then says so)
+  if (/video_required|video_not_found|video_not_configured/i.test(e)) return "needs_video";
   if (/not_connected|instagram_not_connected/i.test(e)) return "not_connected";
   // additive: the Telegram bot was not added to the channel (or is not an admin there) — the owner fixes it in Telegram
   if (/telegram/i.test(e) && /not a member|chat not found|need administrator rights|not enough rights|bot was kicked/i.test(e)) return "telegram_bot";
@@ -33,6 +35,8 @@ export function publishHintKey(kind: PublishErrorKind): string | null {
       return "social.notConnected";
     case "needs_image":
       return "social.instagramNeedsImage";
+    case "needs_video":
+      return "social.videoNetworkNeedsVideo";
     case "telegram_bot":
       return "social.errTelegramBot";
     default:
