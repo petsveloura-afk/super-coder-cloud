@@ -169,10 +169,19 @@ export async function tiktokPublishFile(token: string, p: { videoUrl: string; ca
     if (bytes.length < 1000) return { ok: false, error: "video_empty", kind: "invalid" };
     if (bytes.length > MAX_VIDEO_BYTES) return { ok: false, error: "video_too_large", kind: "invalid" };
     // wave 67: TikTok needs a steady 23-60 fps — the video is made into a constant-30-fps H.264 MP4 first (the original is sent if that is not possible)
-    const { normalizeVideoForTiktok } = await import("./video-normalize");
-    const norm = await normalizeVideoForTiktok(bytes);
-    const normalized = Boolean(norm && norm.length <= MAX_VIDEO_BYTES);
-    if (norm && normalized) bytes = Buffer.from(norm);
+    const { normalizeVideoDetailed } = await import("./video-normalize");
+    const srcBytes = bytes.length;
+    const nr = await normalizeVideoDetailed(bytes);
+    let normalized = false;
+    if (nr.status === "ok" && nr.buffer.length <= MAX_VIDEO_BYTES) {
+      bytes = Buffer.from(nr.buffer);
+      normalized = true;
+    } else if (nr.status === "unreadable") {
+      // ffmpeg is here and cannot read the file → the video itself is broken: say so instead of sending an empty draft to TikTok
+      console.warn("[tiktok] video unreadable", nr.detail);
+      return { ok: false, error: `video_unreadable: ${nr.detail}`, kind: "invalid" };
+    }
+    const diag: string[] = [`convert=${normalized ? "ok" : nr.status === "ok" ? "too_big" : nr.status}`, `src=${srcBytes}B`, `sent=${bytes.length}B`];
     // wave 65 — smart ladder for an app TikTok has not audited yet: asked privacy → private (SELF_ONLY) → TikTok drafts inbox
     let note: string | undefined;
     let viaInbox = false;
@@ -194,25 +203,30 @@ export async function tiktokPublishFile(token: string, p: { videoUrl: string; ca
     const uploadUrl = parseTiktokUploadUrl(init.json);
     if (!id || !uploadUrl) return { ok: false, error: "no_upload_url", kind: "unknown" };
     const ctype = normalized ? "video/mp4" : (src.headers.get("content-type") ?? "").startsWith("video/") ? (src.headers.get("content-type") as string) : "video/mp4";
-    for (const r of tiktokChunkPlan(bytes.length).ranges) {
+    const plan = tiktokChunkPlan(bytes.length).ranges;
+    for (let i = 0; i < plan.length; i++) {
+      const r = plan[i]!;
+      const last = i === plan.length - 1;
       const part = bytes.subarray(r.start, r.end + 1);
       const put = await fetch(uploadUrl, {
         method: "PUT",
-        headers: { "Content-Type": ctype, "Content-Length": String(part.length), "Content-Range": `bytes ${r.start}-${r.end}/${bytes.length}` },
+        headers: { "Content-Type": ctype, "Content-Range": `bytes ${r.start}-${r.end}/${bytes.length}` },
         body: part,
         signal: AbortSignal.timeout(50_000),
         cache: "no-store",
       });
-      // 201 = the last chunk was accepted, 206 = more chunks are expected
-      if (put.status !== 201 && put.status !== 206 && !put.ok) return { ok: false, error: `tiktok_upload_${put.status}`, kind: put.status >= 500 ? "transient" : "invalid" };
+      diag.push(`put${i + 1}=${put.status}`);
+      // 206 = more chunks are expected, 201 = the last chunk was accepted. Anything else on the last chunk means the video did NOT arrive complete.
+      const accepted = last ? put.status === 201 || put.status === 200 : put.status === 206 || put.status === 201 || put.status === 200;
+      if (!accepted) return { ok: false, error: `tiktok_upload_${put.status} (${diag.join(" ")})`, kind: put.status >= 500 ? "transient" : "invalid" };
     }
     const st = await tiktokWaitStatus(token, id);
     // wave 68 — the result states only what TikTok itself reported, and the status is logged for diagnosis
-    console.info("[tiktok] publish", JSON.stringify({ publish_id: id, via: viaInbox ? "inbox" : "direct", state: st.state, status: st.reason ?? null, privacy: p.privacyLevel }));
+    console.info("[tiktok] publish", JSON.stringify({ diag: diag.join(" "), publish_id: id, via: viaInbox ? "inbox" : "direct", state: st.state, status: st.reason ?? null, privacy: p.privacyLevel }));
     if (st.state === "failed") return { ok: false, error: `tiktok_processing_failed: ${st.reason}`, kind: "invalid" };
     if (st.state === "inbox") note = "tiktok_saved_to_drafts";
     else if (st.state === "pending") note = "tiktok_pending";
-    return { ok: true, id, ...(note ? { note } : {}), status: st.reason ?? st.state };
+    return { ok: true, id, ...(note ? { note } : {}), status: `${st.reason ?? st.state}; ${diag.join(" ")}` };
   } catch (e) {
     return { ok: false, error: (e as Error).message, kind: "transient" };
   }
