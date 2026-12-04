@@ -8,6 +8,8 @@ export function classifyPublishError(error?: string | null): PublishErrorKind {
   const e = String(error ?? "");
   if (!e) return "other";
   if (/instagram_needs_image/i.test(e)) return "needs_image";
+  // wave 65: TikTok app not audited yet / public account — a permission matter, never retried
+  if (/unaudited_client|content-sharing-guidelines|integration guidelines|url_ownership|url ownership verification/i.test(e)) return "permission";
   // wave 64: TikTok / YouTube without a video (the platform tries to make one first, then says so)
   if (/video_required|video_not_found|video_not_configured/i.test(e)) return "needs_video";
   if (/not_connected|instagram_not_connected/i.test(e)) return "not_connected";

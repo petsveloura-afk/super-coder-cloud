@@ -34,5 +34,5 @@ export async function publishVideoPlatform(
     return r.ok ? { ok: true, id: r.id, url: r.url, ...(vis.forced ? { note: "private_until_audit" } : {}) } : { ok: false, error: r.error, kind: toPublishKind(r.kind ?? "unknown") };
   }
   const r = await api.tiktokPublishFromUrl(t.token, { videoUrl, caption: shaped.title, privacyLevel: vis.visibility });
-  return r.ok ? { ok: true, id: r.id, ...(vis.forced ? { note: "private_until_audit" } : {}) } : { ok: false, error: r.error, kind: toPublishKind(r.kind ?? "unknown") };
+  return r.ok ? { ok: true, id: r.id, ...(r.note ? { note: r.note } : vis.forced ? { note: "private_until_audit" } : {}) } : { ok: false, error: r.error, kind: toPublishKind(r.kind ?? "unknown") };
 }

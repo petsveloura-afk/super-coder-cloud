@@ -148,3 +148,18 @@ export const parseTiktokUploadUrl = (json: unknown): string | null => {
   const u = (json as { data?: { upload_url?: unknown } } | null)?.data?.upload_url;
   return typeof u === "string" && /^https:\/\//.test(u) ? u : null;
 };
+
+
+/* ------------------------------------------------------------------ wave 65 — TikTok unaudited-app fallbacks */
+
+/** Inbox upload ("save to TikTok drafts"): works for an app that is not audited yet, the owner taps "post" in the TikTok app (and can add a trending sound there). */
+export const tiktokInboxInitUrl = () => `${TIKTOK_API}/v2/post/publish/inbox/video/init/`;
+
+export function tiktokInboxInitBody(size: number) {
+  const plan = tiktokChunkPlan(size);
+  return { source_info: { source: "FILE_UPLOAD", video_size: Math.floor(size), chunk_size: plan.chunkSize, total_chunk_count: plan.total } };
+}
+
+/** TikTok refuses a non-private post of an app that is not audited ("unaudited_client_can_only_post_to_private_accounts" / "integration guidelines"). */
+export const isTiktokUnauditedError = (code?: string | null, message?: string | null): boolean =>
+  /unaudited_client|can_only_post_to_private|content-sharing-guidelines|integration guidelines/i.test(`${code ?? ""} ${message ?? ""}`);
