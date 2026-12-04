@@ -34,5 +34,10 @@ export async function publishVideoPlatform(
     return r.ok ? { ok: true, id: r.id, url: r.url, ...(vis.forced ? { note: "private_until_audit" } : {}) } : { ok: false, error: r.error, kind: toPublishKind(r.kind ?? "unknown") };
   }
   const r = await api.tiktokPublishFromUrl(t.token, { videoUrl, caption: shaped.title, privacyLevel: vis.visibility });
-  return r.ok ? { ok: true, id: r.id, ...(r.note ? { note: r.note } : vis.forced ? { note: "private_until_audit" } : {}) } : { ok: false, error: r.error, kind: toPublishKind(r.kind ?? "unknown") };
+  if (!r.ok) return { ok: false, error: r.error, kind: toPublishKind(r.kind ?? "unknown") };
+  const note = r.note ?? (vis.forced ? "private_until_audit" : undefined);
+  // wave 66 — honest status: a private post or a draft in the TikTok inbox is NOT a published post, so it is never reported as published
+  if (note === "tiktok_saved_to_drafts") return { ok: false, id: r.id, error: "טיקטוק: הסרטון נשמר בטיוטות של טיקטוק ולא פורסם. פתחו את אפליקציית טיקטוק ← טיוטות ← פרסום (אפליקציה שלא אושרה על ידי טיקטוק לא יכולה לפרסם ציבורית).", kind: "other", note };
+  if (note === "private_until_audit") return { ok: false, id: r.id, error: "טיקטוק: הסרטון הועלה כפרטי (רק אתם רואים אותו) כי האפליקציה עוד לא אושרה על ידי טיקטוק. לפרסום ציבורי יש להגיש את האפליקציה לאישור, או לשנות ידנית ל\"ציבורי\" באפליקציית טיקטוק.", kind: "other", note };
+  return { ok: true, id: r.id };
 }

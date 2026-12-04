@@ -10,6 +10,7 @@ import {
   tiktokFileInitBody,
   tiktokInboxInitBody,
   tiktokInboxInitUrl,
+  tiktokPublishStatusUrl,
   isTiktokUnauditedError,
   tiktokChunkPlan,
   parseTiktokUploadUrl,
@@ -141,6 +142,24 @@ export async function tiktokMe(token: string): Promise<{ ok: boolean; user?: { o
  * Wave 64 — Direct Post by FILE_UPLOAD: the video is fetched here and sent to TikTok in chunks, so it works for any video address
  * (no verified domain needed). Never throws.
  */
+/** wave 66 — TikTok processes the video after the upload: only PUBLISH_COMPLETE / SEND_TO_USER_INBOX mean it really arrived. Never throws. */
+export async function tiktokWaitStatus(token: string, publishId: string, waitMs = 25_000): Promise<{ state: "complete" | "inbox" | "failed" | "pending"; reason?: string }> {
+  const until = Date.now() + waitMs;
+  let last = "pending";
+  while (Date.now() < until) {
+    const r = await call("tiktok", tiktokPublishStatusUrl(), token, { json: { publish_id: publishId }, timeoutMs: 10_000 });
+    if (r.ok) {
+      const d = (r.json as { data?: { status?: string; fail_reason?: string } } | null)?.data;
+      last = String(d?.status ?? "pending");
+      if (last === "PUBLISH_COMPLETE") return { state: "complete" };
+      if (last === "SEND_TO_USER_INBOX") return { state: "inbox" };
+      if (last === "FAILED") return { state: "failed", reason: String(d?.fail_reason ?? "unknown").slice(0, 120) };
+    }
+    await new Promise((res) => setTimeout(res, 3000));
+  }
+  return { state: "pending", reason: last };
+}
+
 export async function tiktokPublishFile(token: string, p: { videoUrl: string; caption: string; privacyLevel: string }): Promise<{ ok: boolean; id?: string; error?: string; kind?: VideoErrorKind; note?: string }> {
   try {
     const { fetchPublicHttps } = await import("@/lib/net/safe-fetch");
@@ -181,6 +200,9 @@ export async function tiktokPublishFile(token: string, p: { videoUrl: string; ca
       // 201 = the last chunk was accepted, 206 = more chunks are expected
       if (put.status !== 201 && put.status !== 206 && !put.ok) return { ok: false, error: `tiktok_upload_${put.status}`, kind: put.status >= 500 ? "transient" : "invalid" };
     }
+    const st = await tiktokWaitStatus(token, id);
+    if (st.state === "failed") return { ok: false, error: `tiktok_processing_failed: ${st.reason}`, kind: "invalid" };
+    if (st.state === "inbox" && !note) note = "tiktok_saved_to_drafts";
     return { ok: true, id, ...(note ? { note } : {}) };
   } catch (e) {
     return { ok: false, error: (e as Error).message, kind: "transient" };
