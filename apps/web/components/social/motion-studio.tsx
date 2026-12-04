@@ -16,8 +16,8 @@ import { createMediaUploadAction, saveAssetAction } from "@/app/[locale]/(dashbo
  * can be saved as a designed still image. Nothing leaves the device until "attach".
  */
 
-type Palette = (typeof MOTION_PALETTES)[number];
-interface Opts {
+export type Palette = (typeof MOTION_PALETTES)[number];
+export interface Opts {
   template: MotionTemplate;
   palette: Palette;
   headline: string;

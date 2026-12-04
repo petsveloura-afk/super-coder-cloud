@@ -13,9 +13,9 @@ import { pickVideoFile } from "./brain-core";
 const UA = "SuperCoderCloud/1.0 (+social studio)";
 const MAX_BYTES = 40 * 1024 * 1024;
 
-async function pexelsVideo(query: string, platform: "facebook" | "instagram"): Promise<string | null> {
+async function pexelsVideo(query: string, platform: "facebook" | "instagram" | "tiktok" | "youtube"): Promise<string | null> {
   for (const key of keyList(process.env, "PEXELS_API_KEY")) {
-    const url = `https://api.pexels.com/videos/search?${new URLSearchParams({ query, per_page: "12", orientation: platform === "instagram" ? "portrait" : "landscape", size: "medium" })}`;
+    const url = `https://api.pexels.com/videos/search?${new URLSearchParams({ query, per_page: "12", orientation: platform === "instagram" || platform === "tiktok" ? "portrait" : "landscape", size: "medium" })}`;
     const res = await fetch(url, { headers: { Authorization: key, "User-Agent": UA }, signal: AbortSignal.timeout(12_000), cache: "no-store" }).catch(() => null);
     if (!res?.ok) continue;
     const j = (await res.json().catch(() => ({}))) as { videos?: { duration?: number; video_files?: { link: string; width?: number; height?: number; file_type?: string }[] }[] };
@@ -28,7 +28,7 @@ async function pexelsVideo(query: string, platform: "facebook" | "instagram"): P
   return null;
 }
 
-async function pixabayVideo(query: string, platform: "facebook" | "instagram"): Promise<string | null> {
+async function pixabayVideo(query: string, platform: "facebook" | "instagram" | "tiktok" | "youtube"): Promise<string | null> {
   for (const key of keyList(process.env, "PIXABAY_API_KEY")) {
     const url = `https://pixabay.com/api/videos/?${new URLSearchParams({ key, q: query.slice(0, 90), safesearch: "true", per_page: "12" })}`;
     const res = await fetch(url, { headers: { "User-Agent": UA }, signal: AbortSignal.timeout(12_000), cache: "no-store" }).catch(() => null);
@@ -48,7 +48,7 @@ export function stockVideoConfigured(): boolean {
 }
 
 /** Finds, downloads and stores a fitting clip. */
-export async function stockVideoForPost(orgId: string, query: string, platform: "facebook" | "instagram"): Promise<{ ok: true; url: string; source: string } | { ok: false; error: string }> {
+export async function stockVideoForPost(orgId: string, query: string, platform: "facebook" | "instagram" | "tiktok" | "youtube"): Promise<{ ok: true; url: string; source: string } | { ok: false; error: string }> {
   if (!stockVideoConfigured()) return { ok: false, error: "video_not_configured" };
   const q = query.trim().slice(0, 80) || "business";
   let link: string | null = null;

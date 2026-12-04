@@ -56,7 +56,8 @@ export async function publishDuePosts(budgetMs = 20_000): Promise<{ claimed: num
     const byKind = new Map(((accs ?? []) as { id: string; kind: string }[]).map((a) => [a.kind, a.id]));
     const results: Record<string, unknown> = {};
     let ok = 0;
-    for (const platform of p.platforms as ("facebook" | "instagram")[]) {
+    // wave 63: one attempt per network (the same code as before, now callable again for the smart fallback below)
+    const attempt = async (platform: "facebook" | "instagram"): Promise<void> => {
       // round 3 (additive): YouTube / TikTok are published by their own module — scheduling, retries and the
       // published / partial / failed status below are shared with every other platform
       if ((platform as string) === "youtube" || (platform as string) === "tiktok") {
@@ -64,13 +65,13 @@ export async function publishDuePosts(budgetMs = 20_000): Promise<{ claimed: num
         const vr = await publishVideoPlatform(p, platform as unknown as "youtube" | "tiktok", outgoingText(p.body, p["source"]));
         results[platform] = vr;
         if (vr.ok) ok++;
-        continue;
+        return;
       }
       const accId = byKind.get(platform === "instagram" ? "instagram" : "messenger");
       const acc = accId ? await loadAccountById(accId) : null;
       if (!acc?.secrets.page_token) {
         results[platform] = { ok: false, error: "not_connected" };
-        continue;
+        return;
       }
       let r: { ok: boolean; id?: string; error?: string };
       if (isRichPost(p)) {
@@ -98,16 +99,41 @@ export async function publishDuePosts(budgetMs = 20_000): Promise<{ claimed: num
       }
       results[platform] = r.ok ? r : { ...r, kind: classifyPublishError(r.error) };
       if (r.ok) ok++;
+    };
+    for (const platform of p.platforms as ("facebook" | "instagram")[]) await attempt(platform);
+    // wave 63 — smart: a network that is not connected never makes the post fail. If NONE of the chosen networks is connected, the post goes to the
+    // connected networks that can carry it as it is (picture / video); the networks that were skipped are kept in the result, marked as skipped.
+    const notConnectedNow = () => Object.entries(results).filter(([, r]) => (r as { ok?: boolean; error?: string }).ok === false && /not_connected/i.test(String((r as { error?: string }).error ?? "")));
+    if (ok === 0 && notConnectedNow().length === p.platforms.length) {
+      try {
+        const { NETWORKS, connectedNetworks, networkCanCarry } = await import("./networks-core");
+        const { data: all } = await admin.from("channel_accounts").select("kind, status").eq("organization_id", p.organization_id).in("kind", ["messenger", "instagram", "tiktok", "youtube"]);
+        const have = connectedNetworks((all ?? []) as { kind: string; status?: string | null }[]);
+        const media = { hasImage: Boolean(p.image_url), hasVideo: Boolean(p.video_url) };
+        const tried = new Set<string>(p.platforms);
+        for (const n of NETWORKS) {
+          if (tried.has(n) || !have.has(n) || !networkCanCarry(n, media)) continue;
+          await attempt(n as "facebook" | "instagram");
+          (results as Record<string, unknown>)._rerouted = [...(((results as Record<string, unknown>)._rerouted as string[] | undefined) ?? []), n];
+        }
+      } catch {
+        /* the post continues as before */
+      }
     }
+    // networks that are simply not connected are skipped, not failed: they do not count against the post
+    for (const [k] of notConnectedNow()) results[k] = { ...(results[k] as object), skipped: true, kind: "not_connected" };
     // wave 61: the same post also goes to the business's Telegram channel (extra destination — never changes the status)
     const tgChat = (p as { telegram_chat?: string | null }).telegram_chat;
     if (tgChat && ok > 0 && !(p.results as { telegram?: { ok?: boolean } } | null | undefined)?.telegram?.ok) {
       const { publishTelegram } = await import("./brain");
       results.telegram = await publishTelegram(p.organization_id, tgChat, { body: outgoingText(p.body, p.source), image_url: p.image_url, video_url: p.video_url ?? null }).catch((e) => ({ ok: false, error: (e as Error).message }));
     }
-    const status = ok === p.platforms.length ? "published" : ok > 0 ? "partial" : "failed";
+    // wave 63: skipped (not connected) networks do not count against the post; with nothing connected anywhere it still ends "failed" with the reason
+    const attemptedKeys = Object.keys(results).filter((k) => !k.startsWith("_") && k !== "telegram");
+    const countable = attemptedKeys.filter((k) => !(results[k] as { skipped?: boolean }).skipped).length;
+    const status = countable === 0 ? "failed" : ok === countable ? "published" : ok > 0 ? "partial" : "failed";
     const attempts = Number((p.results as { _attempts?: number } | null | undefined)?._attempts ?? 0) + 1;
-    const failedKinds = Object.values(results).filter((r) => (r as { ok?: boolean }).ok === false).map((r) => (r as { kind?: string }).kind);
+    const failedKinds = Object.values(results).filter((r) => (r as { ok?: boolean; skipped?: boolean }).ok === false && !(r as { skipped?: boolean }).skipped).map((r) => (r as { kind?: string }).kind);
     // temporary trouble on every platform → try again in a few minutes (never when something was already posted: no duplicates)
     if (status === "failed" && failedKinds.length > 0 && failedKinds.every((k) => k === "transient") && attempts < MAX_PUBLISH_ATTEMPTS) {
       retried++;

@@ -439,10 +439,10 @@ export function videoQuery(scene: string | null | undefined, fallback: string): 
 }
 
 /** Picks the best stock-video file: vertical for Instagram, ≤1080p, ≤ 40 MB, MP4. */
-export function pickVideoFile(files: { link: string; width?: number; height?: number; file_type?: string; size?: number }[], platform: "facebook" | "instagram"): string | null {
+export function pickVideoFile(files: { link: string; width?: number; height?: number; file_type?: string; size?: number }[], platform: "facebook" | "instagram" | "tiktok" | "youtube"): string | null {
   const ok = files.filter((f) => /^https:\/\//.test(f.link) && (!f.file_type || f.file_type === "video/mp4") && (f.height ?? 0) > 0 && Math.max(f.width ?? 0, f.height ?? 0) <= 1920 && (!f.size || f.size <= 40 * 1024 * 1024));
   if (!ok.length) return null;
-  const want = (f: { width?: number; height?: number }) => (platform === "instagram" ? (f.height ?? 0) >= (f.width ?? 0) : (f.width ?? 0) >= (f.height ?? 0));
+  const want = (f: { width?: number; height?: number }) => (platform === "instagram" || platform === "tiktok" ? (f.height ?? 0) >= (f.width ?? 0) : (f.width ?? 0) >= (f.height ?? 0));
   const sorted = [...ok].sort((a, b) => Number(want(b)) - Number(want(a)) || Math.abs(Math.min(a.width ?? 0, a.height ?? 0) - 1080) - Math.abs(Math.min(b.width ?? 0, b.height ?? 0) - 1080));
   return sorted[0]!.link;
 }

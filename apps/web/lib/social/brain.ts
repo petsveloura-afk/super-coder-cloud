@@ -281,7 +281,9 @@ export async function fillPendingMedia(budgetMs = 30_000): Promise<{ filled: num
     if (p.media_pending === "video") {
       const { stockVideoForPost } = await import("./stock-video");
       const { sceneForImage } = await import("./studio-image");
-      const v = await stockVideoForPost(p.organization_id, videoQuery(await sceneForImage(p.body), "business"), platform);
+      // wave 63: the clip's orientation follows the network the post is going to (TikTok vertical, YouTube wide)
+      const vplat = p.platforms.includes("tiktok") ? "tiktok" : p.platforms.includes("youtube") ? "youtube" : platform;
+      const v = await stockVideoForPost(p.organization_id, videoQuery(await sceneForImage(p.body), "business"), vplat);
       if (v.ok) video = v.url;
     }
     if (!video) {
@@ -297,7 +299,7 @@ export async function fillPendingMedia(budgetMs = 30_000): Promise<{ filled: num
     }
     if (image || video) {
       filled++;
-      let platforms: string[] = [...new Set([...p.platforms, ...s.platforms])].filter((x) => x === "facebook" || x === "instagram");
+      let platforms: string[] = [...new Set([...p.platforms, ...s.platforms])].filter((x) => x === "facebook" || x === "instagram" || x === "tiktok" || x === "youtube");
       // wave 62: a video that was just made also goes to the connected video networks the business picked
       if (video) {
         const extra = await loadExtraNetworks(p.organization_id);

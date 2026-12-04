@@ -164,6 +164,8 @@ export async function runTeamTool(orgId: string, tool: string, args: Args, ctx: 
           nets = resolvePostTargets({ requested: wantNets.requested, all: wantNets.all, connected: connectedNetworks((accs ?? []) as { kind: string; status?: string | null }[]), media: {} }).platforms;
         }
         const base = { organization_id: orgId, platforms: nets, body: text, scheduled_at: when.toISOString(), status: "draft", source: "agent", origin: "studio", media_pending: "image" };
+        // wave 63: a post for TikTok / YouTube waits for a video (made for its topic in the background), not a picture
+        if (nets.some((n) => n === "tiktok" || n === "youtube")) base.media_pending = "video";
         const agentName = String(ctx.agentName ?? "").trim().slice(0, 60);
         // the employee who wrote it (for the managers on the board); before the column exists the post is saved without it
         const withAgent: Record<string, unknown> = agentName ? { ...base, agent_name: agentName } : base;

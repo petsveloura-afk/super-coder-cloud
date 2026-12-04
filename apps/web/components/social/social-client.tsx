@@ -14,6 +14,7 @@ import { StudioPanel } from "@/components/social/social-studio";
 import type { StudioSeed } from "@/components/social/social-studio";
 import { PostExtras, PostMediaBadges } from "@/components/social/post-extras";
 import { PostPower } from "@/components/social/post-power";
+import { AutoVideoPanel } from "@/components/social/auto-video";
 import { BrainPanel, type BrainReview, type BrainTopPost } from "@/components/social/brain-panel";
 import type { AutopilotSettings, Learned } from "@/lib/social/brain-core";
 import { getPostAction, recyclePostAction } from "@/app/[locale]/(dashboard)/social/brain-actions";
@@ -44,7 +45,7 @@ export interface PostRow {
   scheduled_at: string;
   status: string;
   source: string;
-  results: Record<string, { ok?: boolean; error?: string }>;
+  results: Record<string, { ok?: boolean; error?: string; skipped?: boolean }>;
   // wave 51
   link_url?: string | null;
   video_url?: string | null;
@@ -196,7 +197,7 @@ export function PostEditor({ initial, onDone, presetAt, brand }: { initial?: Pos
       const r = await savePostAction({ locale, id: initial?.id ?? null, body, platforms, scheduled_at: new Date(at).toISOString(), image_url: image, draft, link_url: linkUrl, video_url: videoUrl, cta_type: ctaType, cta_value: ctaValue, first_comment: firstComment });
       if (r.error) toast.error(t(r.error));
       else {
-        toast.success(t(r.message ?? "common.saved"));
+        toast.success(t(r.message ?? "common.saved", r.messageParams));
         onDone();
         router.refresh();
       }
@@ -231,6 +232,8 @@ export function PostEditor({ initial, onDone, presetAt, brand }: { initial?: Pos
       />
       {/* wave 61 — 3D phone preview, Motion Studio (designed video / image), versions for every network, smart hashtags */}
       <PostPower body={body} setBody={setBody} image={image} setImage={setImage} video={videoUrl} setVideo={setVideoUrl} fb={fb} ig={ig} brand={brand} />
+      {/* wave 63 — TikTok / YouTube need a video: one click makes a professional animated video with music from the post itself */}
+      {tt || yt ? <AutoVideoPanel body={body} image={image} brand={brand} aspect={tt ? "9:16" : "16:9"} hasVideo={Boolean(videoUrl)} onVideo={setVideoUrl} onImage={setImage} /> : null}
       <div className="flex flex-wrap items-center gap-4 text-sm">
         <label className="inline-flex items-center gap-2">
           <input type="checkbox" checked={fb} onChange={(e) => setFb(e.target.checked)} /> Facebook
@@ -400,10 +403,10 @@ function PostCard({ p, onEdit, isNew = false }: { p: PostRow; onEdit: () => void
           <span className="inline-flex items-center gap-1 font-semibold text-fg"><Flame className="h-3.5 w-3.5 text-gold" /> {t("social.brain.score", { n: p.engagement })}</span>
         </div>
       ) : null}
-      {Object.values(p.results ?? {}).some((r) => r && r.ok === false) ? (
+      {Object.values(p.results ?? {}).some((r) => r && r.ok === false && !r.skipped) ? (
         <div className="mt-2 space-y-1 text-[12px]">
-          <p className="text-danger">{Object.entries(p.results).filter(([, r]) => r && r.ok === false).map(([k, r]) => `${k}: ${r.error ?? ""}`).join(" · ")}</p>
-          {[...new Set(Object.values(p.results).filter((r) => r && r.ok === false).map((r) => publishHintKey(classifyPublishError(r.error))))]
+          <p className="text-danger">{Object.entries(p.results).filter(([, r]) => r && r.ok === false && !r.skipped).map(([k, r]) => `${k}: ${r.error ?? ""}`).join(" · ")}</p>
+          {[...new Set(Object.values(p.results).filter((r) => r && r.ok === false && !r.skipped).map((r) => publishHintKey(classifyPublishError(r.error))))]
             .filter((k): k is string => Boolean(k))
             .map((k) => (
               <p key={k} className="text-muted" data-testid="post-hint">

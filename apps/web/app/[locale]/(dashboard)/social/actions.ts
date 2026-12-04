@@ -91,8 +91,9 @@ export async function savePostAction(input: { locale: string; id?: string | null
   if (!p.success) return { error: "social.invalidPost" };
   // Instagram needs a picture — or (wave 51) a video, published as a Reel
   if (p.data.platforms.includes("instagram") && !p.data.image_url && !p.data.video_url) return { error: "social.instagramNeedsImage" };
-  // wave 62: TikTok / YouTube publish only a video — a draft may be saved while the video is still missing, a scheduled post may not
-  if (!input.draft && (p.data.platforms.includes("tiktok") || p.data.platforms.includes("youtube")) && !p.data.video_url) return { error: "social.videoNetworkNeedsVideo" };
+  // wave 63: TikTok / YouTube publish only a video — when it is missing the platform makes one for the post's topic (in the background now,
+  // and again at the moment of publishing) instead of refusing to schedule
+  const videoLater = !input.draft && (p.data.platforms.includes("tiktok") || p.data.platforms.includes("youtube")) && !p.data.video_url;
   // a button that needs a phone / link must have one
   if (p.data.cta_type && p.data.cta_type !== "message") {
     const { ctaUrl } = await import("@/lib/social/post-core");
@@ -121,6 +122,7 @@ export async function savePostAction(input: { locale: string; id?: string | null
     cta_type: p.data.cta_type || null,
     cta_value: p.data.cta_type && p.data.cta_type !== "message" ? (p.data.cta_value || p.data.link_url || null) : null,
     first_comment: p.data.first_comment || null,
+    ...(videoLater ? { media_pending: "video" } : {}),
   };
   const supabase = await createClient();
   const { error } = input.id && uuidSchema.safeParse(input.id).success
@@ -128,6 +130,21 @@ export async function savePostAction(input: { locale: string; id?: string | null
     : await supabase.from("social_posts").insert({ ...row, organization_id: ctx.org.id, created_by: ctx.userId, source: "manual" });
   if (error) return { error: dbErrorKey(error) };
   revalidatePath(`/${locale}/social`);
+  // wave 63: tell the person, in plain words, where the post will really go (a network that is not connected is skipped, never an error)
+  if (!input.draft) {
+    try {
+      const { connectedNetworks, NETWORK_LABEL, isNetwork } = await import("@/lib/social/networks-core");
+      const { data: accs } = await supabase.from("channel_accounts").select("kind, status").eq("organization_id", ctx.org.id).in("kind", ["messenger", "instagram", "tiktok", "youtube"]);
+      const have = connectedNetworks((accs ?? []) as { kind: string; status?: string | null }[]);
+      const chosen = p.data.platforms.filter(isNetwork);
+      const missing = chosen.filter((n) => !have.has(n));
+      if (have.size === 0) return { ok: true, message: "social.scheduledNoneConnected" };
+      if (missing.length) return { ok: true, message: "social.scheduledSmart", messageParams: { networks: missing.map((n) => NETWORK_LABEL[n]).join(", ") } };
+      if (videoLater) return { ok: true, message: "social.scheduledVideoAuto" };
+    } catch {
+      /* the plain message below */
+    }
+  }
   return { ok: true, message: input.draft ? "social.draftSaved" : "social.scheduled" };
 }
 

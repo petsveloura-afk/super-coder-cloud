@@ -432,7 +432,7 @@ export async function runMarketing(orgId: string, config: Record<string, unknown
   const rows = plan.map((p, i) => {
     const tg = targetsFor(p.platforms);
     // nothing can publish this text-only post yet (e.g. only TikTok was asked and it needs a video) → it waits as a draft, never lost
-    return { organization_id: orgId, platforms: tg.platforms, body: plainForSocial(p.text) || p.text, scheduled_at: slots[i]!.toISOString(), status: autoPublish && !tg.draftOnly ? "scheduled" : "draft", source: "agent" };
+    return { organization_id: orgId, platforms: tg.platforms, body: plainForSocial(p.text) || p.text, scheduled_at: slots[i]!.toISOString(), status: autoPublish && !tg.draftOnly ? "scheduled" : "draft", source: "agent", ...(tg.platforms.some((n) => n === "tiktok" || n === "youtube") ? { media_pending: "video" } : {}) };
   });
   const { error } = await admin.from("social_posts").insert(rows.map((r) => ({ ...r, platforms: r.platforms.length ? r.platforms : ["facebook"] })));
   if (error) {

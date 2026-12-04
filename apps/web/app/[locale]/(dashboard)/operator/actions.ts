@@ -548,7 +548,7 @@ export async function operatorExecuteAction(input: { locale: string; runId?: str
           const have = await connectedSocialNetworks(sb, ctx.org.id);
           const targets = resolvePostTargets({ requested: want.requested, all: want.all, connected: have, media });
           const at = when && when.getTime() > Date.now() ? when : new Date(wallTimeToUtc(new Date(Date.now() + 86_400_000).toISOString().slice(0, 10) + "T10:00", tz) ?? Date.now() + 86_400_000);
-          const { error } = await sb.from("social_posts").insert({ organization_id: ctx.org.id, platforms: targets.platforms, body, image_url: httpsUrl(a.args.image_url), video_url: httpsUrl(a.args.video_url), scheduled_at: at.toISOString(), status: "draft", source: "manual", created_by: ctx.userId });
+          const { error } = await sb.from("social_posts").insert({ organization_id: ctx.org.id, platforms: targets.platforms, body, image_url: httpsUrl(a.args.image_url), video_url: httpsUrl(a.args.video_url), scheduled_at: at.toISOString(), status: "draft", source: "manual", created_by: ctx.userId, ...(!media.hasVideo && targets.platforms.some((n) => n === "tiktok" || n === "youtube") ? { media_pending: "video" } : {}) });
           if (error) throw new Error(dbErrorKey(error));
           r.link = "/social";
           r.label = targets.platforms.map((n) => NETWORK_LABEL[n]).join(" · ");
