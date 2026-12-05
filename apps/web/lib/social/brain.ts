@@ -264,7 +264,7 @@ export async function fillPendingMedia(budgetMs = 30_000): Promise<{ filled: num
   const admin = createAdminClient();
   const { data } = await admin
     .from("social_posts")
-    .select("id, organization_id, body, platforms, media_pending, headline, status")
+    .select("id, organization_id, body, platforms, media_pending, headline, status, video_url")
     .not("media_pending", "is", null)
     .in("status", ["draft", "scheduled"])
     .lt("scheduled_at", new Date(Date.now() + 8 * 86_400_000).toISOString())
@@ -272,7 +272,7 @@ export async function fillPendingMedia(budgetMs = 30_000): Promise<{ filled: num
     .limit(4);
   let filled = 0;
   let failed = 0;
-  for (const p of (data ?? []) as { id: string; organization_id: string; body: string; platforms: string[]; media_pending: "image" | "video"; headline: string | null }[]) {
+  for (const p of (data ?? []) as { id: string; organization_id: string; body: string; platforms: string[]; media_pending: "image" | "video"; headline: string | null; video_url?: string | null }[]) {
     if (Date.now() - started > budgetMs - 20_000) break;
     const s = await loadAutopilot(p.organization_id);
     const platform: "facebook" | "instagram" = s.platforms.includes("instagram") ? "instagram" : "facebook";
@@ -283,8 +283,18 @@ export async function fillPendingMedia(budgetMs = 30_000): Promise<{ filled: num
       const { sceneForImage } = await import("./studio-image");
       // wave 63: the clip's orientation follows the network the post is going to (TikTok vertical, YouTube wide)
       const vplat = p.platforms.includes("tiktok") ? "tiktok" : p.platforms.includes("youtube") ? "youtube" : platform;
-      const v = await stockVideoForPost(p.organization_id, videoQuery(await sceneForImage(p.body), "business"), vplat);
-      if (v.ok) video = v.url;
+      if (p.video_url) {
+        // wave 69: the studio video finished in the background and is already on the post
+        video = p.video_url;
+      } else {
+        // wave 69: the studio video is rendered in the background (animated captions, music, effects); the next run attaches it.
+        // After two failed tries — or when the studio is off — the stock clip below is used exactly as before.
+        const { queueStudioVideo } = await import("./server-studio");
+        const q = queueStudioVideo({ id: p.id, organization_id: p.organization_id, body: p.body }, vplat === "youtube" ? "youtube" : "tiktok");
+        if (q === "queued" || q === "running") continue;
+        const v = await stockVideoForPost(p.organization_id, videoQuery(await sceneForImage(p.body), "business"), vplat);
+        if (v.ok) video = v.url;
+      }
     }
     if (!video) {
       const { generateMeteredImage, sceneForImage } = await import("./studio-image");

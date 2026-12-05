@@ -16,6 +16,15 @@ import type { VideoPlatform } from "./video-platforms-core";
  */
 export async function autoVideoForPost(post: { id: string; organization_id: string; body: string }, platform: VideoPlatform): Promise<{ ok: true; url: string } | { ok: false; error: string }> {
   try {
+    // wave 69: the studio video first (animated captions, camera moves, transitions, music + effects, pictures made for THIS post);
+    // the stock clip below stays as the fallback, exactly as before
+    const { studioVideoForPost } = await import("./server-studio");
+    const studio = await studioVideoForPost(post, platform, { budgetMs: 100_000, waitMs: 20_000 });
+    if (studio.ok) {
+      await createAdminClient().from("social_posts").update({ media_pending: null }).eq("id", post.id);
+      return { ok: true, url: studio.url };
+    }
+    console.warn("[studio] not used, falling back to the stock clip:", studio.error);
     const { stockVideoConfigured, stockVideoForPost } = await import("./stock-video");
     if (!stockVideoConfigured()) return { ok: false, error: "video_not_configured" };
     const [{ sceneForImage }, { videoQuery }] = await Promise.all([import("./studio-image"), import("./brain-core")]);

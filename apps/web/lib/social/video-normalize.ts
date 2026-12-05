@@ -17,7 +17,7 @@ let ensuring: Promise<string> | null = null;
  * The ffmpeg binary comes from the ffmpeg-static package. Some installs do not run package scripts (pnpm 10 skips them unless allowed),
  * so when the binary is missing it is fetched once, at run time, with the package's own installer. Falls back to a system "ffmpeg".
  */
-function ensureFfmpeg(): Promise<string> {
+export function ensureFfmpeg(): Promise<string> {
   ensuring ??= (async () => {
     const req = createRequire(path.join(process.cwd(), "package.json"));
     let bin: string | null = null;
@@ -46,7 +46,7 @@ export const FFMPEG_NORMALIZE_ARGS = (input: string, output: string): string[] =
   "-v", "error", "-y", "-i", input,
   "-vf", "fps=30,scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p",
   "-r", "30", "-fps_mode", "cfr",
-  "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-profile:v", "high",
+  "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-profile:v", "high",
   "-c:a", "aac", "-b:a", "128k", "-ar", "44100",
   "-movflags", "+faststart", output,
 ];
