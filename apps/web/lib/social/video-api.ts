@@ -185,6 +185,7 @@ export async function tiktokPublishFile(token: string, p: { videoUrl: string; ca
     // wave 65 — smart ladder for an app TikTok has not audited yet: asked privacy → private (SELF_ONLY) → TikTok drafts inbox
     let note: string | undefined;
     let viaInbox = false;
+    let inboxNote = ""; // additive: what the drafts-inbox try answered (before, a failed inbox try left no trace)
     let init = await call("tiktok", tiktokPublishInitUrl(), token, { json: tiktokFileInitBody(p.caption, p.privacyLevel, bytes.length), timeoutMs: 20_000 });
     if (!init.ok && isTiktokUnauditedError(init.code, init.error) && p.privacyLevel !== "SELF_ONLY") {
       init = await call("tiktok", tiktokPublishInitUrl(), token, { json: tiktokFileInitBody(p.caption, "SELF_ONLY", bytes.length), timeoutMs: 20_000 });
@@ -193,11 +194,13 @@ export async function tiktokPublishFile(token: string, p: { videoUrl: string; ca
     if (!init.ok && isTiktokUnauditedError(init.code, init.error)) {
       // the account itself is public, or the app is unaudited: the video goes to the TikTok drafts instead of failing
       const inbox = await call("tiktok", tiktokInboxInitUrl(), token, { json: tiktokInboxInitBody(bytes.length), timeoutMs: 20_000 });
+      if (!inbox.ok) inboxNote = `inbox: ${String(inbox.error ?? inbox.code ?? "failed").slice(0, 160)}`;
       if (inbox.ok) {
         init = inbox;
         viaInbox = true;
       }
     }
+    if (!init.ok && inboxNote) return { ok: false, error: `${init.error ?? ""} [${diag.join(" ")}; ${inboxNote}]`, kind: init.kind };
     if (!init.ok) return { ok: false, error: init.error, kind: init.kind };
     const id = parseTiktokPublishId(init.json);
     const uploadUrl = parseTiktokUploadUrl(init.json);

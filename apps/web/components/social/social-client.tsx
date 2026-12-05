@@ -1,6 +1,6 @@
 "use client";
 
-import { classifyPublishError, publishHintKey } from "@/lib/social/errors";
+import { platformHintKey, reroutedLabel } from "@/lib/social/delivery-core";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { CalendarClock, CalendarDays, Camera, CheckCircle2, Clapperboard, Copy, EyeOff, LayoutDashboard, MessageSquareReply, MessagesSquare, Send, Settings2, Sparkles, Star, ThumbsUp, Trash2 } from "lucide-react";
@@ -411,15 +411,18 @@ function PostCard({ p, onEdit, isNew = false }: { p: PostRow; onEdit: () => void
           <span className="inline-flex items-center gap-1 font-semibold text-fg"><Flame className="h-3.5 w-3.5 text-gold" /> {t("social.brain.score", { n: p.engagement })}</span>
         </div>
       ) : null}
+      {reroutedLabel(p.results) ? (
+        <p className="mt-2 text-[12px] text-muted" data-testid="post-rerouted">{t("social.reroutedNote", { networks: reroutedLabel(p.results) })}</p>
+      ) : null}
       {Object.values(p.results ?? {}).some((r) => r && r.ok === false && !r.skipped) ? (
         <div className="mt-2 space-y-1 text-[12px]">
           <p className="text-danger">{Object.entries(p.results).filter(([, r]) => r && r.ok === false && !r.skipped).map(([k, r]) => `${k}: ${r.error ?? ""}`).join(" · ")}</p>
-          {[...new Set(Object.values(p.results).filter((r) => r && r.ok === false && !r.skipped).map((r) => publishHintKey(classifyPublishError(r.error))))]
+          {[...new Set(Object.entries(p.results).filter(([, r]) => r && r.ok === false && !r.skipped).map(([net, r]) => platformHintKey(net, r.error)))]
             .filter((k): k is string => Boolean(k))
             .map((k) => (
               <p key={k} className="text-muted" data-testid="post-hint">
                 {t(k)}{" "}
-                {k === "social.errPermission" || k === "social.errToken" || k === "social.notConnected" ? (
+                {k === "social.errPermission" || k === "social.errToken" || k === "social.notConnected" || k === "social.errVideoToken" || k === "social.errYoutubePermission" ? (
                   <a href={`/${locale}/integrations#marketplace`} className="font-semibold text-accent hover:underline">
                     {t("social.reconnect")}
                   </a>

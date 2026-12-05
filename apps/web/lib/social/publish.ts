@@ -120,6 +120,30 @@ export async function publishDuePosts(budgetMs = 20_000): Promise<{ claimed: num
         /* the post continues as before */
       }
     }
+    // smart delivery (additive): an agent / autopilot post whose chosen network needs the owner (login / permission — e.g. TikTok not audited yet)
+    // goes on to the connected networks that can carry it as it is. Manual posts keep exactly what the owner chose.
+    // SOCIAL_SMART_REROUTE=off disables this extra step.
+    if (ok === 0) {
+      try {
+        const { smartRerouteTargets } = await import("./delivery-core");
+        const { connectedNetworks: connectedNow } = await import("./networks-core");
+        const { data: all2 } = await admin.from("channel_accounts").select("kind, status").eq("organization_id", p.organization_id).in("kind", ["messenger", "instagram", "tiktok", "youtube"]);
+        const plan = smartRerouteTargets({
+          source: p.source,
+          attempted: results,
+          connected: connectedNow((all2 ?? []) as { kind: string; status?: string | null }[]),
+          media: { hasImage: Boolean(p.image_url), hasVideo: Boolean(p.video_url) },
+          mode: process.env.SOCIAL_SMART_REROUTE,
+        });
+        for (const n of plan.targets) {
+          await attempt(n as "facebook" | "instagram");
+          (results as Record<string, unknown>)._rerouted = [...(((results as Record<string, unknown>)._rerouted as string[] | undefined) ?? []), n];
+        }
+        if (plan.targets.length) (results as Record<string, unknown>)._reroute_reason = plan.reason;
+      } catch {
+        /* the post continues as before */
+      }
+    }
     // networks that are simply not connected are skipped, not failed: they do not count against the post
     for (const [k] of notConnectedNow()) results[k] = { ...(results[k] as object), skipped: true, kind: "not_connected" };
     // wave 61: the same post also goes to the business's Telegram channel (extra destination — never changes the status)
@@ -132,6 +156,13 @@ export async function publishDuePosts(budgetMs = 20_000): Promise<{ claimed: num
     const attemptedKeys = Object.keys(results).filter((k) => !k.startsWith("_") && k !== "telegram");
     const countable = attemptedKeys.filter((k) => !(results[k] as { skipped?: boolean }).skipped).length;
     const status = countable === 0 ? "failed" : ok === countable ? "published" : ok > 0 ? "partial" : "failed";
+    // smart delivery (additive): one honest state per network, shown on the post card (never changes the status)
+    try {
+      const { describeDelivery } = await import("./delivery-core");
+      (results as Record<string, unknown>)._delivery = describeDelivery(results);
+    } catch {
+      /* the post continues as before */
+    }
     const attempts = Number((p.results as { _attempts?: number } | null | undefined)?._attempts ?? 0) + 1;
     const failedKinds = Object.values(results).filter((r) => (r as { ok?: boolean; skipped?: boolean }).ok === false && !(r as { skipped?: boolean }).skipped).map((r) => (r as { kind?: string }).kind);
     // temporary trouble on every platform → try again in a few minutes (never when something was already posted: no duplicates)

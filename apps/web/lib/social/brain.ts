@@ -320,6 +320,8 @@ export async function fillPendingMedia(budgetMs = 30_000): Promise<{ filled: num
           platforms = [...platforms, ...extra.filter((n) => have.has(n))];
         }
       }
+      // smart delivery (additive): a post the owner made for TikTok / YouTube does not gain Facebook / Instagram from the autopilot's defaults
+      platforms = (await import("./delivery-core")).keepOwnerChoice(p.platforms, platforms);
       await admin.from("social_posts").update({ image_url: image, video_url: video, media_pending: null, platforms, updated_at: new Date().toISOString() }).eq("id", p.id);
     } else {
       failed++;

@@ -179,6 +179,10 @@ export async function postStatusAction(input: { locale: string; id: string; acti
       const bad = Object.values(res).find((r) => r && r.ok === false);
       const kind = classifyPublishError(bad?.error);
       if (after?.status === "scheduled") return { ok: true, message: "social.retrying" };
+      // smart delivery (additive): the message names the network that really failed (a TikTok refusal is not a Facebook problem)
+      const badEntry = Object.entries(res).find(([, r]) => r && r.ok === false && !(r as { skipped?: boolean }).skipped);
+      const smartKey = badEntry ? (await import("@/lib/social/delivery-core")).platformHintKey(badEntry[0], badEntry[1]?.error) : null;
+      if (smartKey) return { error: smartKey };
       const key = publishHintKey(kind);
       return key ? { error: key } : { error: "social.replyFailed", messageParams: { detail: String(bad?.error ?? "").slice(0, 200) } };
     }
