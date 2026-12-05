@@ -125,6 +125,8 @@
       "4": "Strong"
     },
     "linkExpired": "This link has expired or is invalid",
+    "emailSendFailed": "We couldn't send the email right now. Please try again later or contact support.",
+    "checkEmailHelp": "Nothing arrived? Check your spam folder. If you signed up before, sign in or reset your password.",
     "trust": {
       "secure": {
         "title": "Secure",

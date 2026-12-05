@@ -74,6 +74,11 @@ export function SignUpForm() {
       <div className="space-y-3 text-center">
         <h2 className="text-lg font-semibold">{t("auth.checkEmail")}</h2>
         <FormAlert state={state} />
+        <p className="text-[13px] opacity-80">{t("auth.checkEmailHelp")}</p>
+        <div className="flex justify-center gap-4 text-[13px]">
+          <Link href={`/${locale}/login`} className="text-accent hover:underline">{t("auth.signIn")}</Link>
+          <Link href={`/${locale}/forgot-password`} className="text-accent hover:underline">{t("auth.forgotPassword")}</Link>
+        </div>
       </div>
     );
   }

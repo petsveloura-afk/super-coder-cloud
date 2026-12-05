@@ -6,6 +6,7 @@ import { createClient } from "@/lib/supabase/server";
 import { publicEnv, safeRedirectPath } from "@/lib/env";
 import { isLocale, type Locale } from "@/lib/i18n/config";
 import { formValues, type ActionState } from "@/lib/action-state";
+import { isEmailDeliveryError } from "@/lib/auth/email-errors";
 
 function localeFrom(fd: FormData): Locale {
   const l = fd.get("locale");
@@ -48,6 +49,8 @@ export async function signUpAction(_prev: ActionState, fd: FormData): Promise<Ac
   const own = await platformSignUp(locale, parsed.data).catch(() => null);
   if (own === "session") redirect(`/${locale}/onboarding`);
   if (own === "sent") return { ok: true, message: "auth.checkEmailBody", messageParams: { email: parsed.data.email } };
+  // never say "sent" when nothing left the server
+  if (own === "failed") return { error: "auth.emailSendFailed", values };
 
   const supabase = await createClient();
   const { data, error } = await supabase.auth.signUp({
@@ -58,7 +61,15 @@ export async function signUpAction(_prev: ActionState, fd: FormData): Promise<Ac
       data: { full_name: parsed.data.fullName, locale },
     },
   });
-  if (error) return { error: authErrorKey(error), values };
+  if (error) {
+    if (!isEmailDeliveryError(error)) return { error: authErrorKey(error), values };
+    // Supabase could not send its email → deliver the verification link ourselves (Resend / connected mailbox)
+    console.error("signup: Supabase could not send the email", error.code, error.message);
+    const backup = await platformSignUp(locale, parsed.data, true).catch(() => null);
+    if (backup === "session") redirect(`/${locale}/onboarding`);
+    if (backup === "sent") return { ok: true, message: "auth.checkEmailBody", messageParams: { email: parsed.data.email } };
+    return { error: error.code === "over_email_send_rate_limit" ? "auth.rateLimited" : "auth.emailSendFailed", values };
+  }
 
   // When email confirmation is disabled in Supabase, a session is returned immediately.
   if (data.session) redirect(`/${locale}/onboarding`);
@@ -73,9 +84,14 @@ export async function forgotPasswordAction(_prev: ActionState, fd: FormData): Pr
   if (await platformRecovery(locale, parsed.data.email).catch(() => false)) return { ok: true, message: "auth.resetSent" };
   const supabase = await createClient();
   // Response is identical whether or not the account exists (no user enumeration).
-  await supabase.auth.resetPasswordForEmail(parsed.data.email, {
+  const { error } = await supabase.auth.resetPasswordForEmail(parsed.data.email, {
     redirectTo: `${publicEnv.appUrl}/auth/confirm?next=/${locale}/reset-password`,
   });
+  if (error && isEmailDeliveryError(error)) {
+    console.error("reset: Supabase could not send the email", error.code, error.message);
+    if (await platformRecovery(locale, parsed.data.email, true).catch(() => false)) return { ok: true, message: "auth.resetSent" };
+    return { error: error.code === "over_email_send_rate_limit" ? "auth.rateLimited" : "auth.emailSendFailed", values: formValues(fd, ["email"]) };
+  }
   return { ok: true, message: "auth.resetSent" };
 }
 
@@ -110,13 +126,20 @@ export async function signOutAction(fd: FormData) {
 
 /* ------------------------------------------------------------------ wave 61 — account emails that always arrive */
 
-/** Creates the account with a verification link and emails it ourselves. "sent" | "session" | null (= use the original flow). */
-// Opt-in only (PLATFORM_ACCOUNT_EMAILS=on): when Supabase already delivers its own verification / reset emails,
-// nothing changes — the original flow stays exactly as it is.
-const platformAccountEmails = () => (process.env.PLATFORM_ACCOUNT_EMAILS ?? "").toLowerCase() === "on";
+/**
+ * Creates the account with a verification link and emails it ourselves.
+ * "sent" | "session" | "failed" (nothing could deliver) | null (= use the original flow).
+ */
+// PLATFORM_ACCOUNT_EMAILS=on  → the platform sends first.
+// empty                       → only as a backup, when Supabase reports it could not send (`backup`).
+// off                         → never.
+const platformAccountEmails = (backup = false) => {
+  const mode = (process.env.PLATFORM_ACCOUNT_EMAILS ?? "").trim().toLowerCase();
+  return mode === "on" || (backup && mode !== "off");
+};
 
-async function platformSignUp(locale: Locale, d: { fullName: string; email: string; password: string }): Promise<"sent" | "session" | null> {
-  if (!platformAccountEmails() || !process.env.SUPABASE_SERVICE_ROLE_KEY) return null;
+async function platformSignUp(locale: Locale, d: { fullName: string; email: string; password: string }, backup = false): Promise<"sent" | "session" | "failed" | null> {
+  if (!platformAccountEmails(backup) || !process.env.SUPABASE_SERVICE_ROLE_KEY) return null;
   const { createAdminClient } = await import("@/lib/supabase/admin");
   const admin = createAdminClient();
   const { data, error } = await admin.auth.admin.generateLink({
@@ -140,13 +163,13 @@ async function platformSignUp(locale: Locale, d: { fullName: string; email: stri
   if (r.sent) return "sent";
   // nothing could deliver it: let Supabase try its own mailer for the user that now exists
   const supabase = await createClient();
-  await supabase.auth.resend({ type: "signup", email: d.email, options: { emailRedirectTo: `${publicEnv.appUrl}/auth/confirm?next=/${locale}/onboarding` } }).catch(() => undefined);
-  return "sent";
+  const again = await supabase.auth.resend({ type: "signup", email: d.email, options: { emailRedirectTo: `${publicEnv.appUrl}/auth/confirm?next=/${locale}/onboarding` } }).catch(() => null);
+  return again && !again.error ? "sent" : "failed";
 }
 
 /** Password reset link emailed by the platform. true = handled (whether or not the account exists). */
-async function platformRecovery(locale: Locale, email: string): Promise<boolean> {
-  if (!platformAccountEmails() || !process.env.SUPABASE_SERVICE_ROLE_KEY) return false;
+async function platformRecovery(locale: Locale, email: string, backup = false): Promise<boolean> {
+  if (!platformAccountEmails(backup) || !process.env.SUPABASE_SERVICE_ROLE_KEY) return false;
   const { createAdminClient } = await import("@/lib/supabase/admin");
   const { data, error } = await createAdminClient().auth.admin.generateLink({ type: "recovery", email, options: { redirectTo: `${publicEnv.appUrl}/auth/confirm?next=/${locale}/reset-password` } });
   if (error || !data?.properties?.hashed_token) return /not.?found|no user/i.test(error?.message ?? "") ? true : false;
