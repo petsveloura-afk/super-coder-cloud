@@ -9,6 +9,7 @@ import { buildSfx, timelineEnd, type TimedScene } from "./video-plan-core";
 import { renderFrame, type RenderState } from "./video-render";
 import { synthSoundtrack, toWav } from "./server-audio";
 import { ensureFfmpeg } from "./video-normalize";
+import { createStudioFx, type StudioFx } from "./studio-fx";
 
 /**
  * Wave 69 — renders the Motion Studio video on the SERVER, with the very same drawing code as the browser (video-render.renderFrame):
@@ -64,6 +65,8 @@ export interface StudioRenderInput {
   width: number;
   height: number;
   music?: boolean;
+  /** wave 70: the studio finish (topic icons, light sweeps, particles, confetti, vignette) drawn over every frame; false or STUDIO_FX=off = off */
+  fx?: boolean;
   /** hard limit for the whole render */
   budgetMs?: number;
 }
@@ -79,7 +82,7 @@ export const ffmpegVideoArgs = (o: { w: number; h: number; wav: string | null; o
   "-v", "error", "-y",
   "-f", "rawvideo", "-pix_fmt", "rgba", "-s", `${o.w}x${o.h}`, "-framerate", String(FPS), "-i", "pipe:0",
   ...(o.wav ? ["-i", o.wav] : ["-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono"]),
-  "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-profile:v", "high", "-pix_fmt", "yuv420p", "-r", String(FPS),
+  "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-profile:v", "high", "-pix_fmt", "yuv420p", "-r", String(FPS),
   "-c:a", "aac", "-b:a", "160k", "-ar", "44100", "-shortest", "-movflags", "+faststart", o.out,
 ];
 
@@ -109,6 +112,15 @@ export async function renderStudioMp4(input: StudioRenderInput): Promise<Buffer>
     seed: input.seed,
   };
 
+  let fx: StudioFx | null = null;
+  if (input.fx !== false && (process.env.STUDIO_FX ?? "").trim().toLowerCase() !== "off") {
+    try {
+      fx = createStudioFx(cv, { w, h, scenes: input.scenes, length, palette: input.palette, accent: st.accent, seed: input.seed });
+    } catch {
+      fx = null; // never blocks the render
+    }
+  }
+
   const dir = await mkdtemp(path.join(tmpdir(), "scc-studio-"));
   try {
     let wav: string | null = null;
@@ -135,6 +147,7 @@ export async function renderStudioMp4(input: StudioRenderInput): Promise<Buffer>
       for (let i = 0; i < frames; i++) {
         if (i % 10 === 0 && Date.now() > deadline) throw new Error("render_timeout");
         renderFrame(ctx, octx, st, Math.min(length, i / FPS), length);
+        fx?.draw(ctx, Math.min(length, i / FPS));
         const px = Buffer.from(canvas.data());
         if (px.length !== w * h * 4) throw new Error("bad_frame_size");
         if (!child.stdin.write(px)) await new Promise<void>((r) => child.stdin.once("drain", () => r()));

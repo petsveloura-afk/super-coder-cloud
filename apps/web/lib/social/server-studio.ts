@@ -12,7 +12,7 @@ import type { VideoPlatform } from "./video-platforms-core";
  * posts): the director reads the post and writes the scenes, every scene gets a picture from the platform's FREE image chain (no credits),
  * and the video is rendered with animated captions, camera moves, transitions, music and sound effects (server-studio-core).
  * It never throws: { ok: false, error } lets the caller fall back to the stock clip that was used before.
- *   STUDIO_SERVER_VIDEO=off   switches it off      STUDIO_VIDEO_HD=1   renders 1080p instead of 720p
+ *   STUDIO_SERVER_VIDEO=off   switches it off      STUDIO_VIDEO_HD=1   renders 1080p instead of 720p   STUDIO_FX=off   drops the wave-70 finish (icons, sweeps, particles, confetti)
  */
 type Post = { id: string; organization_id: string; body: string };
 type Result = { ok: true; url: string } | { ok: false; error: string };
@@ -38,6 +38,13 @@ function withRenderLock<T>(maxWaitMs: number, fn: () => Promise<T>): Promise<T |
     }
   });
 }
+
+/** a different camera angle for every scene, so the pictures of one video never look alike */
+const SHOTS = ["wide establishing shot", "close-up detail shot", "medium shot, subject in action", "top-down overhead shot", "low angle hero shot", "macro detail shot"];
+
+/** wave 70: extra direction for the director — every scene a concrete, photographable subject tied to the post's topic, punchy captions */
+const DIRECTOR_EXTRA =
+  "\n\nProduction notes: the first scene must stop the scroll within two seconds. Every scene's visual must be a concrete, photographable subject that clearly belongs to THIS post's topic (a person, an object, a place, a screen) — never an abstract or generic stock scene — and the scenes must differ from each other (different subject, setting or angle). Keep captions short and punchy (at most six words), in the post's own language, and end with the call to action. Keep the JSON format exactly as specified above.";
 
 const ctaFor = (body: string): string => (/[؀-ۿ]/.test(body) && !/[֐-׿]/.test(body) ? "راسلونا الآن" : /[֐-׿]/.test(body) ? "שלחו לנו הודעה" : "Send us a message");
 
@@ -67,7 +74,7 @@ async function directedPlan(admin: ReturnType<typeof createAdminClient>, post: P
     const { generateRouted } = await import("@/lib/ai/router");
     const r = await generateRouted({
       system: VIDEO_DIRECTOR_SYSTEM,
-      messages: [{ role: "user", content: videoDirectorUser({ post: post.body, business: brand || null, brandVoice: (social?.brand_voice as string | null) ?? null, brandColors: colors, cta }) }],
+      messages: [{ role: "user", content: videoDirectorUser({ post: post.body, business: brand || null, brandVoice: (social?.brand_voice as string | null) ?? null, brandColors: colors, cta }) + DIRECTOR_EXTRA }],
       json: true,
       temperature: 0.7,
       maxTokens: 1400,
@@ -115,7 +122,7 @@ export async function studioVideoForPost(post: Post, platform: VideoPlatform, op
             if (i === 0 && own) images[i] = await pictureBytes(own);
             if (!images[i] && providers.length) {
               const s = timed[i]!;
-              const prompt = [s.visual || s.caption, plan.world, "professional marketing photograph, cinematic natural light, sharp focus, rich colors, shallow depth of field, clean composition, no text, no letters, no watermark, no logo"].filter(Boolean).join(". ");
+              const prompt = [s.visual || s.caption, plan.world, SHOTS[(i + seedFrom(post.body)) % SHOTS.length], "professional commercial photograph, cinematic natural light, sharp focus, rich vivid colors, shallow depth of field, clean composition, the subject clearly related to the topic, no text, no letters, no watermark, no logo"].filter(Boolean).join(". ");
               const r = await runFreeChain(post.organization_id, prompt, vertical ? "instagram" : "facebook", providers, 30_000);
               images[i] = await pictureBytes(r.url);
             }
