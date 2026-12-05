@@ -13,7 +13,7 @@ const { signUpAction, forgotPasswordAction } = await import("@/app/[locale]/(aut
 
 const form = () => {
   const fd = new FormData();
-  for (const [k, v] of Object.entries({ locale: "he", fullName: "Dana Levi", email: "dana@example.com", password: "abcdefgh12345" })) fd.set(k, v);
+  for (const [k, v] of Object.entries({ locale: "he", fullName: "Dana Levi", email: "dana@example.com", password: "a1".repeat(6) })) fd.set(k, v);
   return fd;
 };
 const sendError = { code: "unexpected_failure", message: "Error sending confirmation email", status: 500 };
