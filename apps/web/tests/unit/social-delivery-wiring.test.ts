@@ -23,7 +23,7 @@ describe("smart delivery — wiring (read-only checks of the source)", () => {
   it("every new text exists in he / en / ar", () => {
     for (const l of ["he", "en", "ar"]) {
       const d = dict(l).social;
-      for (const k of ["errTiktokAudit", "errYoutubePermission", "errVideoToken", "reroutedNote"]) expect(typeof d[k]).toBe("string");
+      for (const k of ["errTiktokAudit", "errYoutubePermission", "errVideoToken", "reroutedNote", "errTiktokDraftsFull"]) expect(typeof d[k]).toBe("string");
       expect(d.reroutedNote).toContain("{networks}");
     }
   });

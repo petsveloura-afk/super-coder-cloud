@@ -14,6 +14,9 @@ describe("delivery — the explanation belongs to the network that failed", () =
     expect(platformHintKey("tiktok", "token_revoked")).toBe("social.errVideoToken");
     expect(platformHintKey("youtube", "invalid oauth")).toBe("social.errVideoToken");
   });
+  it("a full TikTok drafts box is named as such", () => {
+    expect(platformHintKey("tiktok", `${TT_AUDIT} [convert=ok src=1B sent=1B; inbox: spam_risk_too_many_pending_share too many drafts]`)).toBe("social.errTiktokDraftsFull");
+  });
   it("Facebook / Instagram are exactly as before", () => {
     for (const e of ["(#200) Requires pages_manage_posts permission", "Error validating access token", "fetch failed", "not_connected", "something odd", ""]) {
       expect(platformHintKey("facebook", e)).toBe(publishHintKey(classifyPublishError(e)));

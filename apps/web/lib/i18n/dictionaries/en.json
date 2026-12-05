@@ -5285,6 +5285,7 @@
     "errTiktokAudit": "TikTok has not approved this app for direct posting yet, so the video was saved to your TikTok drafts or as private. Open the TikTok app and publish it from there. This is not a Facebook problem.",
     "errYoutubePermission": "YouTube has no permission to upload to the channel. Reconnect YouTube and approve every permission shown.",
     "errVideoToken": "The TikTok / YouTube connection has expired or was revoked. Reconnect to keep publishing.",
+    "errTiktokDraftsFull": "Your TikTok drafts box already holds too many waiting videos (TikTok limits an app that is not audited yet to a few per day). Open TikTok, publish or delete the old drafts, then try again.",
     "reroutedNote": "The post was also sent to {networks} because the chosen network could not take it.",
     "errToken": "The Facebook connection has expired. Reconnect to keep publishing.",
     "errTransient": "Temporary problem on Facebook's side. The system will retry automatically in a few minutes.",

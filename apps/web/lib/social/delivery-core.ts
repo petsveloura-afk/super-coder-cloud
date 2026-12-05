@@ -21,6 +21,8 @@ const META_NETS: readonly string[] = ["facebook", "instagram"];
 export function platformHintKey(platform: string, error?: string | null): string | null {
   const kind = classifyPublishError(error);
   if (platform === "tiktok") {
+    // TikTok keeps only a few pending drafts per day for an app that is not audited yet: a full drafts box refuses new ones
+    if (/spam_risk|too_many_pending|pending_share|too many pending/i.test(String(error ?? ""))) return "social.errTiktokDraftsFull";
     if (kind === "permission") return "social.errTiktokAudit";
     if (kind === "token") return "social.errVideoToken";
   } else if (platform === "youtube") {

@@ -194,11 +194,21 @@ export async function tiktokPublishFile(token: string, p: { videoUrl: string; ca
     if (!init.ok && isTiktokUnauditedError(init.code, init.error)) {
       // the account itself is public, or the app is unaudited: the video goes to the TikTok drafts instead of failing
       const inbox = await call("tiktok", tiktokInboxInitUrl(), token, { json: tiktokInboxInitBody(bytes.length), timeoutMs: 20_000 });
-      if (!inbox.ok) inboxNote = `inbox: ${String(inbox.error ?? inbox.code ?? "failed").slice(0, 160)}`;
+      if (!inbox.ok) inboxNote = `inbox: ${String(inbox.code ?? "")} ${String(inbox.error ?? "failed").slice(0, 160)}`.trim();
       if (inbox.ok) {
         init = inbox;
         viaInbox = true;
       }
+    }
+    // additive: the drafts-inbox try is repeated once after a short pause (a one-off TikTok hiccup must not cost the video) — never for a daily-limit answer
+    if (!init.ok && inboxNote && !/spam_risk|too_many_pending|pending_share/i.test(inboxNote)) {
+      await new Promise((res) => setTimeout(res, 2500));
+      const again = await call("tiktok", tiktokInboxInitUrl(), token, { json: tiktokInboxInitBody(bytes.length), timeoutMs: 20_000 });
+      if (again.ok) {
+        init = again;
+        viaInbox = true;
+        inboxNote = "";
+      } else inboxNote += ` | retry: ${String(again.code ?? "")} ${String(again.error ?? "failed").slice(0, 100)}`.trimEnd();
     }
     if (!init.ok && inboxNote) return { ok: false, error: `${init.error ?? ""} [${diag.join(" ")}; ${inboxNote}]`, kind: init.kind };
     if (!init.ok) return { ok: false, error: init.error, kind: init.kind };
