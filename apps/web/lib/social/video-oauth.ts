@@ -18,6 +18,19 @@ import { loadVideoAccount, resolvePlatformModel, saveVideoAccount } from "./vide
  */
 const COOKIE = "scc_oauth_video";
 
+/**
+ * The redirect_uri sent to TikTok / Google must be EXACTLY the registered address: the public origin only.
+ * publicBase() can return the full request URL (path + query) when the request already carries the public host,
+ * which turned the callback address into garbage and made the token exchange fail after the person had approved.
+ */
+function appOrigin(request: NextRequest): string {
+  try {
+    return new URL(publicBase(request)).origin;
+  } catch {
+    return publicBase(request);
+  }
+}
+
 const backUrl = (request: NextRequest, locale: string) => new URL(`/${locale}/integrations`, publicBase(request));
 
 function finish(request: NextRequest, locale: string, platform: VideoPlatform, status: string, detail?: string) {
@@ -47,7 +60,7 @@ export async function startVideoOAuth(request: NextRequest, platform: VideoPlatf
   }
   if (!clientId) return finish(request, locale, platform, "needs_app");
   const state = randomBytes(24).toString("hex");
-  const redirect = videoRedirectUri(publicBase(request), platform);
+  const redirect = videoRedirectUri(appOrigin(request), platform);
   const url = platform === "youtube" ? youtubeAuthorizeUrl(clientId, redirect, state) : tiktokAuthorizeUrl(clientId, redirect, state);
   const res = NextResponse.redirect(url);
   res.cookies.set(COOKIE, `${state}.${platform}.${locale}.${ctx.org.id}.${source}`, { httpOnly: true, secure: true, sameSite: "lax", path: "/api/oauth", maxAge: 600 });
@@ -80,7 +93,7 @@ export async function finishVideoOAuth(request: NextRequest, platform: VideoPlat
   }
   if (!clientId || !clientSecret) return finish(request, locale, platform, "needs_app");
 
-  const redirect = videoRedirectUri(publicBase(request), platform);
+  const redirect = videoRedirectUri(appOrigin(request), platform);
   const body = platform === "youtube" ? youtubeTokenBody("code", { clientId, clientSecret, code, redirectUri: redirect }) : tiktokTokenBody("code", { clientKey: clientId, clientSecret, code, redirectUri: redirect });
   let status = 0;
   let json: unknown = null;

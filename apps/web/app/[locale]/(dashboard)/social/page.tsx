@@ -31,7 +31,7 @@ export default async function SocialPage({ params }: { params: Promise<{ locale:
       : Promise.resolve({ data: [] }),
     supabase.from("reviews").select("id, source, author, rating, body, reply, ai_draft, status, reviewed_at").eq("organization_id", ctx.org.id).order("reviewed_at", { ascending: false, nullsFirst: false }).limit(60),
     supabase.from("social_settings").select("comment_drafts, comment_auto_reply, comment_private_reply, hide_spam, posts_per_week, brand_voice").eq("organization_id", ctx.org.id).maybeSingle(),
-    supabase.from("channel_accounts").select("kind, name").eq("organization_id", ctx.org.id).in("kind", ["messenger", "instagram", "tiktok", "youtube"]),
+    supabase.from("channel_accounts").select("kind, name, status").eq("organization_id", ctx.org.id).in("kind", ["messenger", "instagram", "tiktok", "youtube"]),
   ]);
   let google: { connected: boolean; autoReplyPositive: boolean } = { connected: false, autoReplyPositive: false };
   if (process.env.SUPABASE_SERVICE_ROLE_KEY) {
@@ -39,7 +39,9 @@ export default async function SocialPage({ params }: { params: Promise<{ locale:
     const g = (await listIntegrations(ctx.org.id, ["google_business"])).google_business;
     google = { connected: Boolean(g && g.status === "active"), autoReplyPositive: Boolean((g?.config as { auto_reply_positive?: boolean } | undefined)?.auto_reply_positive) };
   }
-  const acc = (accounts ?? []) as { kind: string; name: string }[];
+  // TikTok / YouTube count as connected only while the saved row is active (same rule as the Integrations screen) —
+  // a row that only holds app keys, a disconnect ("disabled") or an expired login ("error") is not a connection.
+  const acc = ((accounts ?? []) as { kind: string; name: string; status?: string | null }[]).filter((a) => (a.kind === "tiktok" || a.kind === "youtube" ? a.status === "active" : true));
   // wave 61 — the social brain (separate, failure-tolerant reads: the page works even before the migration ran)
   let brain: BrainView | null = null;
   let postsPlus = (posts ?? []) as PostRow[];

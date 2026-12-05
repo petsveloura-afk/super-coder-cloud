@@ -661,10 +661,10 @@ export function SocialClient(p: { comments: CommentRow[]; posts: PostRow[]; revi
         </Badge>
         {/* wave 64: TikTok / YouTube show whether they are connected, like Facebook and Instagram */}
         <Badge tone={p.tiktok ? "success" : "neutral"}>
-          <Clapperboard className="me-1 inline h-3.5 w-3.5" /> {p.tiktok ?? t("social.ttNotConnected")}
+          <Clapperboard className="me-1 inline h-3.5 w-3.5" /> {p.tiktok ?? <a href={`/${locale}/integrations#tiktok`} className="hover:underline">{t("social.ttNotConnected")}</a>}
         </Badge>
         <Badge tone={p.youtube ? "success" : "neutral"}>
-          <Clapperboard className="me-1 inline h-3.5 w-3.5" /> {p.youtube ?? t("social.ytNotConnected")}
+          <Clapperboard className="me-1 inline h-3.5 w-3.5" /> {p.youtube ?? <a href={`/${locale}/integrations#youtube`} className="hover:underline">{t("social.ytNotConnected")}</a>}
         </Badge>
         <Badge tone={p.google.connected ? "success" : "neutral"}>
           <Star className="me-1 inline h-3.5 w-3.5" /> {t(p.google.connected ? "social.googleOn" : "social.googleOff")}
