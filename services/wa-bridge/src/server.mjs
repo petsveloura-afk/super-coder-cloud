@@ -47,6 +47,8 @@ export function createServer({ manager, secret, appUrl, telegram = null }) {
       const url = new URL(req.url ?? "/", "http://bridge");
       if (req.method === "GET" && url.pathname === "/health") return send(200, { ok: true, sessions: manager.sessions.size, telegram: Boolean(telegram?.configured()), telegram_sessions: telegram?.summary?.() ?? null, voice_realtime: Boolean(appUrl) }); // wave 56: + live calls
       if (!authorized(req.headers.authorization, secret)) return send(401, { error: "unauthorized" });
+      // reliability upgrade: what every WhatsApp session is doing right now (status, retries, last message in, last callback accepted by the app)
+      if (req.method === "GET" && url.pathname === "/diagnostics") return send(200, { ok: true, appUrl: appUrl || null, sessions: manager.summary?.() ?? [] });
       // personal Telegram accounts: /tg/sessions/{id}[/start|send|logout|password]
       const tg = url.pathname.match(/^\/tg\/sessions\/([^/]+)(?:\/(start|send|logout|password|voice))?$/); // wave 22: + voice
       if (tg) {
@@ -109,7 +111,7 @@ export function createServer({ manager, secret, appUrl, telegram = null }) {
         return send(200, await manager.pair(id, body.callback, body.phone));
       }
       if (req.method === "POST" && action === "send") {
-        const msgId = await manager.send(id, body.to, body.text, body.image ?? null);
+        const msgId = await manager.send(id, body.to, body.text, body.image ?? null, body.requestId ?? null);
         return send(200, { ok: true, id: msgId });
       }
       // wave 22: the agent's spoken answer (voice note)
@@ -132,6 +134,9 @@ export function createServer({ manager, secret, appUrl, telegram = null }) {
 }
 
 async function main() {
+  // reliability upgrade: a stray failure inside WhatsApp's library is logged — it must not take the whole bridge (and every
+  // business's WhatsApp) down; the service restart policy still covers a real crash.
+  process.on("unhandledRejection", (e) => console.error("wa-bridge: unhandled rejection", e?.message ?? e));
   const secret = process.env.WA_BRIDGE_SECRET ?? "";
   if (secret.length < 24) {
     console.error("WA_BRIDGE_SECRET must be set (at least 24 characters)");
@@ -152,6 +157,7 @@ async function main() {
   };
   const manager = new SessionManager({ dataDir: process.env.DATA_DIR ?? "/data", secret, baileys });
   const restored = await manager.restoreAll();
+  manager.startWatchdog?.(); // reliability upgrade: dead sockets are rebuilt, waiting callbacks are retried
 
   // personal Telegram accounts (optional): TELEGRAM_API_ID + TELEGRAM_API_HASH
   let telegram = null;

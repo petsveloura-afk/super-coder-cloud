@@ -103,7 +103,7 @@ export async function setAiModeAction(input: { locale: string; conversationId: s
   const supabase = await createClient();
   const { error } = await supabase
     .from("conversations")
-    .update({ ai_mode: input.mode, ...(input.mode === "auto" ? { handoff_at: null } : {}) })
+    .update({ ai_mode: input.mode, ...(input.mode === "auto" ? { handoff_at: null } : { ai_note: "manual_pause", ai_note_at: new Date().toISOString() }) })
     .eq("id", id.data)
     .eq("organization_id", ctx.org.id);
   if (error) return { error: dbErrorKey(error) };

@@ -203,9 +203,9 @@ async function handleInboundWithAICore(input: { conversationId: string; messageI
     const minutes = Number((ra?.profile as { resume_after_minutes?: number } | null)?.resume_after_minutes ?? DEFAULT_RESUME_MINUTES);
     // wave 57: a conversation that was paused only because of a TECHNICAL hiccup (an empty / broken AI
     // answer, a busy engine) — not by a person and not by a real handoff — comes straight back to the agent
-    const { data: noteRow } = await admin.from("conversations").select("ai_note, handoff_at, owner_takeover_at").eq("id", conv.id).maybeSingle();
+    const { data: noteRow } = await admin.from("conversations").select("ai_note, handoff_at, owner_takeover_at, last_human_at").eq("id", conv.id).maybeSingle();
     const { technicalPauseExtended, unattendedResume, waitingAssist } = await import("./autopilot-heal");
-    const nr = (noteRow ?? {}) as { ai_note?: string | null; handoff_at?: string | null; owner_takeover_at?: string | null };
+    const nr = (noteRow ?? {}) as { ai_note?: string | null; handoff_at?: string | null; owner_takeover_at?: string | null; last_human_at?: string | null };
     // (also the watchdog's own hand-over after busy engines — "stuck_no_answer" is technical too)
     if (technicalPauseExtended(nr.ai_note ?? null)) {
       await admin.from("conversations").update({ ai_mode: "auto", handoff_at: null, ai_note: null, ai_note_at: null }).eq("id", conv.id).eq("ai_mode", "human");
@@ -236,6 +236,13 @@ async function handleInboundWithAICore(input: { conversationId: string; messageI
           await admin.rpc("emit_event", { p_org: conv.organization_id, p_type: "ai.resumed", p_entity_type: "conversation", p_entity_id: conv.id, p_payload: { conversation_id: conv.id, reason: "team_silent", note: nr.ai_note ?? null } }).then(() => undefined, () => undefined);
         }
       }
+    }
+    // idle resume (additive): the person who had this conversation has been silent for hours (12 by default) and the customer
+    // writes again → the agent answers. Before, one message typed on the owner's phone silenced the agent in that chat for ever.
+    if (conv.ai_mode !== "auto") {
+      const { resumeAfterIdle } = await import("./idle-resume");
+      const hoursRaw = (ra?.profile as { idle_resume_hours?: number } | null)?.idle_resume_hours;
+      if (await resumeAfterIdle({ conversationId: conv.id as string, organizationId: conv.organization_id as string, note: nr.ai_note, ownerTakeoverAt: nr.owner_takeover_at, handoffAt: nr.handoff_at, lastHumanAt: nr.last_human_at, profileHours: typeof hoursRaw === "number" ? hoursRaw : null })) conv.ai_mode = "auto";
     }
     const { maybeResumeAgent } = await import("@/lib/channels/owner");
     if (conv.ai_mode !== "auto" && !(minutes > 0 && (await maybeResumeAgent(conv.id as string, minutes)))) return { replied: false, handoff: false, reason: "human_mode" };
@@ -311,8 +318,9 @@ async function handleInboundWithAICore(input: { conversationId: string; messageI
   // wave 9: a retry (safety net / in-run retry) never answers twice — skip when the last
   // message is already a real reply (not the short "on it" hold message)
   if (input.retry) {
-    const { data: last } = await admin.from("messages").select("direction, meta").eq("conversation_id", input.conversationId).order("created_at", { ascending: false }).limit(1).maybeSingle();
-    if (last && last.direction === "out" && (last.meta as { fallback?: boolean } | null)?.fallback !== true && (last.meta as { escalation?: boolean } | null)?.escalation !== true) return { replied: false, handoff: false, reason: "already_answered" };
+    const { data: last } = await admin.from("messages").select("direction, status, meta").eq("conversation_id", input.conversationId).order("created_at", { ascending: false }).limit(1).maybeSingle();
+    // a reply that FAILED to reach the customer (the WhatsApp bridge was reconnecting) is not an answer — the retry sends a new one
+    if (last && last.direction === "out" && (last as { status?: string | null }).status !== "failed" && (last.meta as { fallback?: boolean } | null)?.fallback !== true && (last.meta as { escalation?: boolean } | null)?.escalation !== true) return { replied: false, handoff: false, reason: "already_answered" };
   }
 
   // debounce: answer only the latest of several quick messages

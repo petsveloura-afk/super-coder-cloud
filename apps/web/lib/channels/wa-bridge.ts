@@ -28,14 +28,14 @@ export interface BridgeStatus {
   error?: string | null;
 }
 
-async function call(path: string, init: { method: "GET" | "POST"; body?: unknown }): Promise<{ ok: boolean; status: number; data: Record<string, unknown> }> {
+async function call(path: string, init: { method: "GET" | "POST"; body?: unknown; timeoutMs?: number }): Promise<{ ok: boolean; status: number; data: Record<string, unknown> }> {
   if (!bridgeConfigured()) return { ok: false, status: 503, data: { error: "bridge_not_configured" } };
   try {
     const res = await fetch(`${base()}${path}`, {
       method: init.method,
       headers: { Authorization: `Bearer ${process.env.WA_BRIDGE_SECRET}`, "Content-Type": "application/json" },
       body: init.body ? JSON.stringify(init.body) : undefined,
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.timeout(init.timeoutMs ?? 15_000),
       cache: "no-store",
     });
     const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
@@ -78,9 +78,25 @@ export async function bridgeLogout(accountId: string): Promise<void> {
   await call(`/sessions/${accountId}/logout`, { method: "POST" });
 }
 
+/** A bridge answer that is only temporary: a network error, the bridge restarting, a session that is reconnecting right now. */
+export function bridgeSendRetryable(status: number, error: string): boolean {
+  return status === 0 || status === 409 || status === 502 || status === 503 || status === 504 || /not_connected|timeout|fetch failed|ECONN|network/i.test(error);
+}
+
 export async function bridgeSend(acc: LoadedAccount, externalId: string, text: string): Promise<ProviderResult> {
-  const r = await call(`/sessions/${acc.id}/send`, { method: "POST", body: { to: externalId.replace(/[^\d]/g, ""), text } });
-  if (!r.ok) return { ok: false, status: r.status, error: String(r.data.error ?? `bridge_${r.status}`), permanent: r.status === 404 || r.status === 409 };
+  // reliability upgrade: a reconnecting session / a busy bridge is retried (the bridge itself already waits ~12s for a session that
+  // is coming back) — before, ONE such moment failed the answer for good and the customer was left without a reply
+  // one requestId for every attempt: the bridge sends each bubble at most once (a timeout after WhatsApp took the message never doubles it)
+  const requestId = globalThis.crypto.randomUUID();
+  const delays = [0, 2_500, 6_000];
+  let r = { ok: false, status: 0, data: {} as Record<string, unknown> };
+  for (const wait of delays) {
+    if (wait) await new Promise((res) => setTimeout(res, wait));
+    r = await call(`/sessions/${acc.id}/send`, { method: "POST", body: { to: externalId.replace(/[^\d]/g, ""), text, requestId }, timeoutMs: 40_000 });
+    if (r.ok) break;
+    if (!bridgeSendRetryable(r.status, String(r.data.error ?? ""))) break;
+  }
+  if (!r.ok) return { ok: false, status: r.status, error: String(r.data.error ?? `bridge_${r.status}`), permanent: r.status === 404 };
   return { ok: true, externalId: (r.data.id as string | undefined) ?? undefined };
 }
 

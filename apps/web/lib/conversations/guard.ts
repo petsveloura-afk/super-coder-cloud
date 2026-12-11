@@ -17,7 +17,12 @@ export interface GuardDecision {
 }
 
 export async function checkGuard(conversationId: string, kind: GuardKind, scheduleId?: string | null): Promise<GuardDecision> {
-  const { data, error } = await createAdminClient().rpc("outbound_guard", { p_conversation: conversationId, p_kind: kind, p_schedule: scheduleId ?? null, p_log: true });
+  let { data, error } = await createAdminClient().rpc("outbound_guard", { p_conversation: conversationId, p_kind: kind, p_schedule: scheduleId ?? null, p_log: true });
+  // a one-off database hiccup used to block the agent's answer silently ("guard_error") — one more try first
+  if (error && !(error.code === "PGRST202" || (/outbound_guard/.test(error.message ?? "") && /not find|does not exist/i.test(error.message ?? "")))) {
+    await new Promise((r) => setTimeout(r, 600));
+    ({ data, error } = await createAdminClient().rpc("outbound_guard", { p_conversation: conversationId, p_kind: kind, p_schedule: scheduleId ?? null, p_log: true }));
+  }
   if (error) {
     if (error.code === "PGRST202" || /outbound_guard/.test(error.message ?? "") && /not find|does not exist/i.test(error.message ?? "")) return { allowed: true, reason: "guard_missing" };
     console.error("outbound_guard failed", error.message);

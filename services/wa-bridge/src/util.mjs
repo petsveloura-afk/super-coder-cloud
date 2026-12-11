@@ -102,9 +102,42 @@ export function messageText(message) {
     m.templateButtonReplyMessage?.selectedDisplayText ??
     m.buttonsResponseMessage?.selectedButtonId ??
     m.listResponseMessage?.singleSelectReply?.selectedRowId ??
-    (m.locationMessage ? `📍 ${m.locationMessage.degreesLatitude},${m.locationMessage.degreesLongitude}` : "") ??
-    ""
+    (m.locationMessage ? `📍 ${m.locationMessage.degreesLatitude},${m.locationMessage.degreesLongitude}` : extraMessageText(m))
   );
+}
+
+/**
+ * Further things a customer can send that used to be dropped silently (so the agent never answered them):
+ * a native-flow / interactive button reply, a shared contact card, a live location, a poll, a product / order.
+ * Returns "" when the message really carries nothing readable.
+ */
+export function extraMessageText(m) {
+  try {
+    const nf = m.interactiveResponseMessage?.nativeFlowResponseMessage;
+    if (nf?.paramsJson) {
+      try {
+        const j = JSON.parse(nf.paramsJson);
+        const t = j?.title ?? j?.display_text ?? j?.id ?? "";
+        if (t) return String(t);
+      } catch {
+        /* not JSON */
+      }
+    }
+    const body = m.interactiveResponseMessage?.body?.text;
+    if (body) return String(body);
+    if (m.contactMessage) return `👤 ${m.contactMessage.displayName ?? ""}${m.contactMessage.vcard ? ` ${String(m.contactMessage.vcard).replace(/\r?\n/g, " ").slice(0, 300)}` : ""}`.trim();
+    if (m.contactsArrayMessage) return `👤 ${(m.contactsArrayMessage.contacts ?? []).map((c) => c?.displayName).filter(Boolean).join(", ") || m.contactsArrayMessage.displayName || ""}`.trim();
+    if (m.liveLocationMessage) return `📍 ${m.liveLocationMessage.degreesLatitude},${m.liveLocationMessage.degreesLongitude}`;
+    if (m.pollCreationMessage || m.pollCreationMessageV2 || m.pollCreationMessageV3) {
+      const p = m.pollCreationMessage ?? m.pollCreationMessageV2 ?? m.pollCreationMessageV3;
+      return `📊 ${p?.name ?? ""}`.trim();
+    }
+    if (m.productMessage?.product?.title) return `🛍️ ${m.productMessage.product.title}`;
+    if (m.orderMessage) return `🛒 ${m.orderMessage.message ?? m.orderMessage.orderTitle ?? ""}`.trim();
+  } catch {
+    /* a strange payload never breaks the bridge */
+  }
+  return "";
 }
 
 export function messageMedia(message) {
@@ -113,6 +146,7 @@ export function messageMedia(message) {
   for (const t of ["imageMessage", "videoMessage", "audioMessage", "documentMessage", "stickerMessage"]) {
     if (m[t]) return { type: t.replace("Message", ""), name: m[t].fileName ?? undefined };
   }
+  if (m.ptvMessage) return { type: "video", name: undefined }; // a round video note
   return null;
 }
 
@@ -154,7 +188,7 @@ export function toInboundEvent(msg, lidToPn = null) {
 export function toOwnerEvent(msg, sentIds = new Set(), ownPhone = null, lidToPn = null) {
   const key = msg?.key ?? {};
   if (!key.fromMe) return null;
-  if (key.id && sentIds.has(key.id)) return null;
+  if (key.id && (sentIds.has(key.id) || isBridgeMessageId(key.id))) return null;
   const remote = key.remoteJid ?? "";
   if (!remote || remote.endsWith("@g.us") || remote.endsWith("@broadcast") || remote.endsWith("@newsletter")) return null;
   // same rule as inbound messages: a LID-only chat is kept under the LID digits so the agent steps back there too
@@ -185,10 +219,19 @@ export class RecentIds {
   }
 }
 
-/** WhatsApp-style message id for messages the bridge sends (known before the send). */
+/**
+ * WhatsApp-style message id for messages the bridge sends (known before the send).
+ * The id starts with a fixed marker (3EB0 + 5CC), so a message the bridge sent is still recognised as ITS OWN after a
+ * restart / deploy — before, the list of sent ids lived in memory only, and the echo of an answer sent just before a
+ * restart looked like "the owner typed on his phone" and silenced the agent in that chat.
+ */
+export const BRIDGE_ID_PREFIX = "3EB05CC";
 export function newMessageId() {
-  const hex = Array.from({ length: 16 }, () => Math.floor(Math.random() * 16).toString(16)).join("").toUpperCase();
-  return `3EB0${hex}`;
+  const hex = Array.from({ length: 13 }, () => Math.floor(Math.random() * 16).toString(16)).join("").toUpperCase();
+  return `${BRIDGE_ID_PREFIX}${hex}`;
+}
+export function isBridgeMessageId(id) {
+  return typeof id === "string" && id.startsWith(BRIDGE_ID_PREFIX);
 }
 
 /** Wave 16 — media the web app can understand (voice notes → text, images → description). */
@@ -271,4 +314,33 @@ export function decodeVoice(b64, mime) {
   const m = String(mime ?? "").toLowerCase();
   const ogg = /ogg|opus/.test(m) || (buf.length > 4 && buf.subarray(0, 4).toString("latin1") === "OggS");
   return { buf, ogg, mime: ogg ? "audio/ogg; codecs=opus" : "audio/mpeg" };
+}
+
+
+/* ------------------------------------------------------------------ reliability helpers (additive) */
+
+/** Reconnect delay (ms): quick first retries, then up to a minute; "replaced by another device" waits longer so two instances never fight. */
+export function reconnectDelayMs(retries, code = null) {
+  const n = Math.max(1, Number(retries) || 1);
+  // 515 = WhatsApp asks for a restart right after pairing / a server move → at once
+  if (code === 515) return 400;
+  const base = Math.min(60_000, 1000 * 2 ** Math.min(n, 6));
+  // 440 = the same account was opened somewhere else (e.g. the previous deploy is still running)
+  return code === 440 ? Math.max(base, 20_000) : base;
+}
+
+/** Rejects after `ms` — a half-dead WhatsApp socket must never hang a request forever. */
+export function withTimeout(promise, ms, label = "timeout") {
+  let t;
+  const timeout = new Promise((_, reject) => {
+    t = setTimeout(() => reject(Object.assign(new Error(label), { code: 504 })), ms); // cleared as soon as the promise settles
+  });
+  return Promise.race([Promise.resolve(promise), timeout]).finally(() => clearTimeout(t));
+}
+
+/** Inbound messages that are still "live" (a few minutes old at most): WhatsApp sometimes hands them over as "append". */
+export function isFreshMessage(msg, maxAgeSec = 180, nowMs = Date.now()) {
+  const ts = Number(msg?.messageTimestamp ?? 0);
+  if (!ts) return true; // no timestamp: treat as fresh (the web app deduplicates by message id)
+  return nowMs / 1000 - ts <= maxAgeSec;
 }

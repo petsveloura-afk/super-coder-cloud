@@ -38,7 +38,16 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   }
   const acc = await loadAccountByToken("whatsapp_qr", token).catch(() => null);
   if (!acc) return NextResponse.json({ ok: false }, { status: 404 });
-  const ev = JSON.parse(raw || "{}") as BridgeEvent;
+  let ev: BridgeEvent;
+  try {
+    ev = JSON.parse(raw || "{}") as BridgeEvent;
+  } catch {
+    return NextResponse.json({ ok: false, error: "bad_json" }, { status: 400 });
+  }
+  // reliability upgrade: a failure that is only temporary (the database hiccuped, a migration is running) answers 503, so the
+  // bridge keeps the customer's message and delivers it again — before, the route said "ok" and the message was lost for good
+  // (the customer was never answered). A permanent refusal (unknown account, invalid chat) still answers ok.
+  const temporary = (error: { message?: string } | null | undefined) => Boolean(error) && !/not_found|invalid_|disabled|22023|P0002/i.test(error?.message ?? "");
 
   if (ev.type === "status") {
     const admin = createAdminClient();
@@ -66,12 +75,14 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   if (ev.type === "owner_message" && ev.to && /^\d{6,20}$/.test(ev.to)) {
     // wave 21: an automatic greeting / away message or an echo of the agent's reply never stops the agent
     const { ingestOwnerMessageSmart } = await import("@/lib/channels/owner");
-    await ingestOwnerMessageSmart({ kind: "whatsapp_qr", token, chat: ev.to, text: ev.text ?? "", messageId: ev.id ?? null, sentAtSec: typeof ev.ts === "number" ? ev.ts : null, media: ev.media ? (({ data: _d, ...rest }) => (void _d, rest))(ev.media as { data?: string; type: string }) : null });
+    const ownerOut = await ingestOwnerMessageSmart({ kind: "whatsapp_qr", token, chat: ev.to, text: ev.text ?? "", messageId: ev.id ?? null, sentAtSec: typeof ev.ts === "number" ? ev.ts : null, media: ev.media ? (({ data: _d, ...rest }) => (void _d, rest))(ev.media as { data?: string; type: string }) : null });
+    if (temporary(ownerOut?.error as { message?: string } | null)) return NextResponse.json({ ok: false, error: "temporary" }, { status: 503 });
     return NextResponse.json({ ok: true });
   }
 
-  if (ev.type === "message" && ev.from && /^\d{6,20}$/.test(ev.from)) {
-    await ingest({
+  // 5 digits are allowed here as well: a WhatsApp private id (LID) can be that short, and it used to be dropped silently
+  if (ev.type === "message" && ev.from && /^\d{5,20}$/.test(ev.from)) {
+    const stored = await ingest({
       kind: "whatsapp_qr",
       token,
       chatId: ev.from,
@@ -83,6 +94,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       media: ev.media ?? null,
       chatType: ev.isGroup ? "group" : "private",
     });
+    if (temporary(stored?.error as { message?: string } | null)) return NextResponse.json({ ok: false, error: "temporary" }, { status: 503 });
   }
   return NextResponse.json({ ok: true });
 }

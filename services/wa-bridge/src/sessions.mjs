@@ -4,6 +4,7 @@ import path from "node:path";
 import QRCode from "qrcode";
 import { RecentIds, attachMediaData, formatPairCode, jidFromPhone, lidFromJid, pairPhone, phoneFromJid, phoneFromKey, splitBubbles, typingPauseMs, messageMime, newMessageId, sign, toInboundEvent, toOwnerEvent, validSessionId, wantsMediaData } from "./util.mjs";
 import { decodeVoice } from "./util.mjs"; // wave 22
+import { isFreshMessage, reconnectDelayMs, withTimeout } from "./util.mjs"; // reliability upgrade
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -29,9 +30,10 @@ export class SessionManager {
    * @param {Function} [o.fetchImpl]
    * @param {object} [o.logger]
    */
-  constructor({ dataDir, secret, baileys, fetchImpl = fetch, logger = console, ownerDelayMs = 1500, pauseScale = 1 }) {
+  constructor({ dataDir, secret, baileys, fetchImpl = fetch, logger = console, ownerDelayMs = 1500, pauseScale = 1, reconnectDelay = reconnectDelayMs }) {
     /** wave 21: 0 in tests (no real "typing…" pauses between bubbles) */
     this.pauseScale = pauseScale;
+    this.reconnectDelay = reconnectDelay;
     /** wave 12: owner messages are checked after a short delay so the bridge's own sends are recognised */
     this.ownerDelayMs = ownerDelayMs;
     this.dataDir = dataDir;
@@ -41,6 +43,10 @@ export class SessionManager {
     this.log = logger;
     /** @type {Map<string, {sock:any,status:string,qr:string|null,phone:string|null,name:string|null,callback:string,stopped:boolean,retries:number,error:string|null}>} */
     this.sessions = new Map();
+    /** reliability upgrade: how long a send waits for a session that is just reconnecting (ms) */
+    this.sendWaitMs = 12_000;
+    /** reliability upgrade: callbacks the web app could not take yet are kept and retried this long (ms) */
+    this.outboxTtlMs = 30 * 60_000;
   }
 
   dir(id) {
@@ -83,6 +89,21 @@ export class SessionManager {
     const { makeWASocket, useMultiFileAuthState, Browsers, fetchLatestBaileysVersion } = this.baileys;
     const prev = this.sessions.get(id);
     const session = prev ?? { sock: null, status: "starting", qr: null, phone: null, name: null, callback, stopped: false, retries: 0, error: null };
+    // reliability upgrade: a replaced socket is retired — it must never keep delivering events (duplicates) or hold a dead connection
+    if (prev?.sock) {
+      const old = prev.sock;
+      old.__retired = true;
+      try {
+        old.ev?.removeAllListeners?.();
+      } catch {
+        /* ignore */
+      }
+      try {
+        old.end?.(undefined);
+      } catch {
+        /* already closed */
+      }
+    }
     session.saveId = id;
     session.status = "starting";
     session.callback = callback;
@@ -114,11 +135,19 @@ export class SessionManager {
       getMessage: async (key) => session.sentMsgs?.get(key?.id) ?? undefined,
     });
     session.sock = sock;
+    session.lastEventAt = Date.now();
+    session.seenIn = session.seenIn ?? new RecentIds(2000);
+    await this.loadOutbox(id, session);
     sock.ev.on("creds.update", saveCreds);
     sock.ev.on("connection.update", (u) => {
       // wave 20: a replaced socket (new code / reconnect) never drives the current session
-      if (this.sessions.get(id)?.sock !== sock) return;
-      this.onConnectionUpdate(id, u).catch((e) => this.log.error?.("connection.update failed", e?.message));
+      if (this.sessions.get(id)?.sock !== sock || sock.__retired) return;
+      session.lastEventAt = Date.now();
+      this.onConnectionUpdate(id, u).catch((e) => {
+        this.log.error?.("connection.update failed", e?.message);
+        // a failed update (e.g. the app was unreachable while posting "connected") must never leave the session without a retry
+        if (u?.connection === "close" && !session.stopped) this.scheduleReconnect(id);
+      });
     });
     // WhatsApp tells the phone number behind a LID in contact / mapping updates — remembered for later messages
     for (const evName of ["contacts.upsert", "contacts.update", "chats.phoneNumberShare", "lid-mapping.update"]) {
@@ -131,6 +160,8 @@ export class SessionManager {
       });
     }
     sock.ev.on("messages.upsert", ({ messages, type }) => {
+      if (this.sessions.get(id)?.sock !== sock || sock.__retired) return; // a retired socket never delivers
+      session.lastEventAt = Date.now();
       // learn LID → phone from every message key before anything else reads it
       for (const m of messages ?? []) this.learnFromKey(session, m?.key);
       // wave 12: what the owner types himself on the phone → recorded, the agent steps back
@@ -147,14 +178,23 @@ export class SessionManager {
           }, this.ownerDelayMs).unref?.();
         }
       }
-      if (type !== "notify") return;
+      // reliability upgrade: a customer message that WhatsApp hands over as "append" (not "notify") used to be dropped silently
+      // → "the agent does not answer". Fresh ones are processed like the others (the web app deduplicates by message id).
+      if (type !== "notify" && type !== "append") return;
       for (const m of messages ?? []) {
+        if (type === "append" && (m?.key?.fromMe || !isFreshMessage(m))) continue;
         const ev = toInboundEvent(m, session.lidToPn);
         if (!ev) {
           // not silent any more: a dropped customer message used to look like "the agent does not answer"
           if (m?.key && !m.key.fromMe && m.message && !/@(g\.us|broadcast|newsletter)$/.test(m.key.remoteJid ?? "")) this.log.debug?.("wa-bridge: inbound message ignored", m.key.remoteJid, Object.keys(m.message ?? {}).join(","));
           continue;
         }
+        // the same message never goes to the app twice from here (notify + append, or a decrypt retry)
+        if (ev.id) {
+          if (session.seenIn.has(ev.id)) continue;
+          session.seenIn.add(ev.id);
+        }
+        session.lastInboundAt = Date.now();
         this.rememberReplyJid(id, session, ev.from, m.key?.remoteJid);
         // wave 21: remember the customer's latest message → blue ticks when the agent answers
         session.lastIn = session.lastIn ?? new Map();
@@ -274,11 +314,125 @@ export class SessionManager {
       }
       if (s.stopped) return;
       s.status = "starting";
-      s.retries += 1;
-      const delay = Math.min(60_000, 1000 * 2 ** Math.min(s.retries, 6));
-      setTimeout(() => {
-        if (!s.stopped) this.connect(id, s.callback).catch((e) => (s.error = e?.message ?? "reconnect_failed"));
-      }, delay).unref?.();
+      s.lastCloseCode = code ?? null;
+      if (code === 440) s.error = "connection_replaced";
+      this.scheduleReconnect(id, code ?? null);
+    }
+  }
+
+  /**
+   * Reliability upgrade — ONE place that reconnects. Before, a single failed reconnect (the disk, WhatsApp or the network
+   * hiccuped at that moment) left the session in "starting" forever and nothing ever tried again → the agent stopped
+   * answering until the next deploy. Now every failure schedules the next attempt (backoff up to a minute), forever.
+   */
+  scheduleReconnect(id, code = null) {
+    const s = this.sessions.get(id);
+    if (!s || s.stopped || s.reconnectTimer) return;
+    s.retries = (s.retries ?? 0) + 1;
+    const delay = this.reconnectDelay(s.retries, code);
+    s.reconnectTimer = setTimeout(async () => {
+      s.reconnectTimer = null;
+      if (s.stopped || this.sessions.get(id) !== s) return;
+      try {
+        await this.connect(id, s.callback);
+      } catch (e) {
+        s.error = e?.message ?? "reconnect_failed";
+        s.status = "starting";
+        this.log.error?.(`wa-bridge: reconnect of ${id} failed (attempt ${s.retries}): ${s.error}`);
+        this.scheduleReconnect(id, code);
+      }
+    }, delay);
+    s.reconnectTimer.unref?.();
+  }
+
+  /** What /health shows per session (no secrets, no phone numbers beyond the last 4 digits). */
+  summary() {
+    const out = [];
+    for (const [id, s] of this.sessions) {
+      out.push({
+        id: `${id.slice(0, 8)}…`,
+        status: s.status,
+        retries: s.retries ?? 0,
+        error: s.error ?? null,
+        last_close_code: s.lastCloseCode ?? null,
+        last_inbound_ago_s: s.lastInboundAt ? Math.round((Date.now() - s.lastInboundAt) / 1000) : null,
+        last_callback_ok_ago_s: s.lastPostOkAt ? Math.round((Date.now() - s.lastPostOkAt) / 1000) : null,
+        outbox: s.outbox?.length ?? 0,
+        phone_tail: s.phone ? String(s.phone).slice(-4) : null,
+      });
+    }
+    return out;
+  }
+
+  /**
+   * Reliability upgrade — a watchdog (every minute): a session that says "connected" but whose socket is closed is rebuilt,
+   * a session stuck in "starting" with no reconnect planned is rebuilt, and callbacks waiting in the outbox are retried.
+   */
+  startWatchdog(intervalMs = 60_000) {
+    if (this.watchdog) return;
+    this.watchdog = setInterval(() => {
+      for (const [id, s] of this.sessions) {
+        try {
+          if (s.stopped) continue;
+          const ws = s.sock?.ws;
+          const closed = Boolean(ws && (ws.isClosed === true || ws.isClosing === true || ws.readyState === 2 || ws.readyState === 3));
+          if (s.status === "connected" && closed) {
+            this.log.warn?.(`wa-bridge: ${id} says connected but its socket is closed — reconnecting`);
+            s.status = "starting";
+            this.scheduleReconnect(id);
+          } else if (s.status === "starting" && !s.reconnectTimer && Date.now() - (s.lastEventAt ?? 0) > 3 * 60_000 && s.sock && s.sock.authState?.creds?.account) {
+            this.scheduleReconnect(id);
+          }
+          if (s.outbox?.length) this.flushOutbox(id).catch(() => {});
+        } catch {
+          /* the watchdog never throws */
+        }
+      }
+    }, intervalMs);
+    this.watchdog.unref?.();
+  }
+
+  /* ---- outbox: callbacks the web app could not take yet (kept on disk, bounded) ---- */
+
+  async loadOutbox(id, session) {
+    if (session.outbox) return;
+    session.outbox = [];
+    try {
+      const saved = JSON.parse(await readFile(path.join(this.dir(id), "outbox.json"), "utf8"));
+      const now = Date.now();
+      for (const it of Array.isArray(saved) ? saved : []) if (it && typeof it === "object" && it.payload && now - Number(it.at ?? 0) < this.outboxTtlMs) session.outbox.push(it);
+    } catch {
+      /* none saved */
+    }
+  }
+
+  saveOutbox(id, session) {
+    if (session.outboxTimer) return;
+    session.outboxTimer = setTimeout(() => {
+      session.outboxTimer = null;
+      mkdir(this.dir(id), { recursive: true })
+        .then(() => writeFile(path.join(this.dir(id), "outbox.json"), JSON.stringify((session.outbox ?? []).slice(-200)), "utf8"))
+        .catch(() => {});
+    }, 1500);
+    session.outboxTimer.unref?.();
+  }
+
+  async flushOutbox(id) {
+    const s = this.sessions.get(id);
+    if (!s?.outbox?.length || s.flushing) return;
+    s.flushing = true;
+    try {
+      const now = Date.now();
+      const keep = [];
+      for (const it of s.outbox) {
+        if (now - it.at > this.outboxTtlMs) continue;
+        const ok = await this.deliver(id, it.payload);
+        if (ok === "retry") keep.push(it);
+      }
+      s.outbox = keep;
+      this.saveOutbox(id, s);
+    } finally {
+      s.flushing = false;
     }
   }
 
@@ -324,9 +478,30 @@ export class SessionManager {
     return this.status(id);
   }
 
-  async send(id, to, text, image = null) {
+  /** per-request send progress (kept 10 minutes, bounded) — see send() */
+  sendRecord(requestId) {
+    if (typeof requestId !== "string" || !/^[\w-]{8,64}$/.test(requestId)) return null;
+    this.sendLog = this.sendLog ?? new Map();
+    const now = Date.now();
+    for (const [k, v] of this.sendLog) if (now - v.at > 10 * 60_000) this.sendLog.delete(k);
+    if (this.sendLog.size > 2000) this.sendLog.delete(this.sendLog.keys().next().value);
+    let rec = this.sendLog.get(requestId);
+    if (!rec) {
+      rec = { at: now, done: 0, ids: [], lastId: null };
+      this.sendLog.set(requestId, rec);
+    }
+    return rec;
+  }
+
+  async send(id, to, text, image = null, requestId = null) {
+    // idempotent retries: the web app repeats a send that timed out / hit a restart with the SAME requestId. Each bubble keeps its
+    // own WhatsApp message id across the retries (WhatsApp drops a repeated id) and a bubble that already went out is never sent again.
+    const rec = this.sendRecord(requestId);
     const s = this.sessions.get(id);
     if (!s || s.stopped) throw Object.assign(new Error("not_found"), { code: 404 });
+    // reliability upgrade: a session that is reconnecting right now (a few seconds) gets the answer once it is back —
+    // before, the answer failed at once with "not_connected" and the customer was never answered
+    await this.waitConnected(s);
     if (s.status !== "connected") throw Object.assign(new Error("not_connected"), { code: 409 });
     const jid = this.replyJid(s, to);
     if (!jid) throw Object.assign(new Error("invalid_recipient"), { code: 400 });
@@ -338,29 +513,37 @@ export class SessionManager {
     const lastKey = s.lastIn?.get(digits);
     if (lastKey && typeof s.sock.readMessages === "function") {
       try {
-        await s.sock.readMessages([lastKey]);
+        await withTimeout(s.sock.readMessages([lastKey]), 4000, "read_timeout");
       } catch {
-        /* best effort */
+        /* best effort — never holds the answer */
       }
     }
     // wave 21: a long text goes out as up to 3 natural bubbles with "typing…" between them
     const parts = img ? [body] : splitBubbles(body);
     let lastId = null;
     for (let i = 0; i < parts.length; i++) {
+      if (rec && rec.done > i) {
+        lastId = rec.lastId ?? lastId;
+        continue;
+      }
       if (i > 0) {
         try {
-          await s.sock.sendPresenceUpdate?.("composing", jid);
+          await withTimeout(s.sock.sendPresenceUpdate?.("composing", jid), 3000, "presence_timeout");
         } catch {
           /* ignore */
         }
         await wait(typingPauseMs(parts[i]) * this.pauseScale);
       }
-      const messageId = newMessageId();
+      const messageId = rec ? (rec.ids[i] ??= newMessageId()) : newMessageId();
       s.sentIds?.add(messageId);
-      const r = await s.sock.sendMessage(jid, img ? { image: { url: img }, caption: body.slice(0, 1000) } : { text: parts[i] }, { messageId });
+      const r = await withTimeout(s.sock.sendMessage(jid, img ? { image: { url: img }, caption: body.slice(0, 1000) } : { text: parts[i] }, { messageId }), 25_000, "send_timeout");
       s.sentIds?.add(r?.key?.id);
       rememberSent(s, r);
       lastId = r?.key?.id ?? messageId;
+      if (rec) {
+        rec.done = i + 1;
+        rec.lastId = lastId;
+      }
     }
     if (parts.length > 1) {
       try {
@@ -379,6 +562,7 @@ export class SessionManager {
   async sendVoice(id, to, audioB64, mime) {
     const s = this.sessions.get(id);
     if (!s || s.stopped) throw Object.assign(new Error("not_found"), { code: 404 });
+    await this.waitConnected(s);
     if (s.status !== "connected") throw Object.assign(new Error("not_connected"), { code: 409 });
     const jid = this.replyJid(s, to);
     if (!jid) throw Object.assign(new Error("invalid_recipient"), { code: 400 });
@@ -391,7 +575,7 @@ export class SessionManager {
     }
     const messageId = newMessageId();
     s.sentIds?.add(messageId);
-    const r = await s.sock.sendMessage(jid, { audio: v.buf, mimetype: v.mime, ptt: v.ogg }, { messageId });
+    const r = await withTimeout(s.sock.sendMessage(jid, { audio: v.buf, mimetype: v.mime, ptt: v.ogg }, { messageId }), 25_000, "send_timeout");
     s.sentIds?.add(r?.key?.id);
     rememberSent(s, r);
     try {
@@ -400,6 +584,12 @@ export class SessionManager {
       /* ignore */
     }
     return r?.key?.id ?? messageId;
+  }
+
+  /** Waits (bounded) for a session that is reconnecting; returns at once when it is connected or cannot come back. */
+  async waitConnected(s, maxMs = this.sendWaitMs) {
+    const until = Date.now() + maxMs;
+    while (s && !s.stopped && s.status !== "connected" && s.status !== "logged_out" && Date.now() < until) await wait(250);
   }
 
   /** speed upgrade: "typing…" (composing) in the customer's WhatsApp while the agent thinks. Never throws. */
@@ -449,22 +639,43 @@ export class SessionManager {
   async post(id, payload) {
     const s = this.sessions.get(id);
     if (!s?.callback) return;
+    const r = await this.deliver(id, payload);
+    // reliability upgrade: a customer message the web app could not take (it was restarting / the database hiccuped) is kept
+    // and retried by the watchdog for 30 minutes — before, it was dropped after 3 quick tries and the customer was never answered
+    if (r === "retry" && (payload?.type === "message" || payload?.type === "owner_message" || payload?.type === "status")) {
+      const slim = payload?.media?.data ? { ...payload, media: { ...payload.media, data: undefined, mime: undefined } } : payload; // file bytes are not kept
+      s.outbox = s.outbox ?? [];
+      s.outbox.push({ at: Date.now(), payload: slim });
+      if (s.outbox.length > 200) s.outbox.shift();
+      this.saveOutbox(id, s);
+    }
+  }
+
+  /** One signed delivery with quick retries → "ok" | "drop" (the app refused it for good) | "retry" (try again later). */
+  async deliver(id, payload) {
+    const s = this.sessions.get(id);
+    if (!s?.callback) return "drop";
     const body = JSON.stringify(payload);
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (let attempt = 0; attempt < 4; attempt++) {
       try {
-        const res = await this.fetch(s.callback, { method: "POST", headers: { "Content-Type": "application/json", ...sign(this.secret, body) }, body, signal: AbortSignal.timeout(15_000) });
-        if (res.ok) return;
-        if (res.status >= 400 && res.status < 500) {
+        const res = await this.fetch(s.callback, { method: "POST", headers: { "Content-Type": "application/json", ...sign(this.secret, body) }, body, signal: AbortSignal.timeout(20_000) });
+        if (res.ok) {
+          s.lastPostOkAt = Date.now();
+          return "ok";
+        }
+        if (res.status >= 400 && res.status < 500 && ![408, 425, 429].includes(res.status)) {
           // the app refused it (bad signature / unknown token / wrong APP_URL) — the agent can never answer until this is fixed
           this.log.error?.(`wa-bridge: the web app answered ${res.status} to a "${payload?.type}" callback (check WA_BRIDGE_SECRET and APP_URL)`);
-          return;
+          s.error = `callback_${res.status}`;
+          return "drop";
         }
       } catch (e) {
         this.log.warn?.(`wa-bridge: callback "${payload?.type}" failed (attempt ${attempt + 1}): ${e?.message ?? e}`);
       }
       await wait(1000 * (attempt + 1));
     }
-    this.log.error?.(`wa-bridge: callback "${payload?.type}" was not delivered after 3 attempts`);
+    this.log.error?.(`wa-bridge: callback "${payload?.type}" was not delivered after 4 attempts — kept for a later retry`);
+    return "retry";
   }
 
   /** Re-opens every saved session after a restart / deploy. */
@@ -476,7 +687,18 @@ export class SessionManager {
       try {
         await stat(path.join(root, id, "creds.json"));
         const meta = JSON.parse(await readFile(path.join(root, id, "meta.json"), "utf8"));
-        await this.connect(id, meta.callback);
+        try {
+          await this.connect(id, meta.callback);
+        } catch (e) {
+          // the session is real (it has credentials) — a failed first connect is retried, never skipped until the next deploy
+          this.log.error?.(`wa-bridge: restoring ${id} failed: ${e?.message ?? e} — will retry`);
+          const sess = this.sessions.get(id);
+          if (sess) {
+            sess.error = e?.message ?? "restore_failed";
+            sess.status = "starting";
+            this.scheduleReconnect(id);
+          }
+        }
       } catch {
         // incomplete session (QR never scanned) — skip
       }
