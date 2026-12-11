@@ -219,3 +219,43 @@ test("send: a bubble that already went out is not sent again on retry; without r
   assert.notEqual(sock.sent[n].opts.messageId, sock.sent[n + 1].opts.messageId);
   assert.equal(mgr.sendRecord("x"), null);
 });
+
+/* ---- "bad-request" from WhatsApp: the bridge tries the next safe way before failing ---- */
+test("send: a refused custom message id is retried with WhatsApp's own id, and remembered", async () => {
+  const { mgr, sock } = await connected();
+  sock.sendMessage = async (jid, content, opts) => {
+    sock.sent.push({ jid, content, opts });
+    if (opts?.messageId) throw Object.assign(new Error("bad-request"), { output: { statusCode: 400 } });
+    return { key: { id: "WA-OWN-ID" } };
+  };
+  const id1 = await mgr.send(ID, "972509998888", "שלום");
+  assert.equal(id1, "WA-OWN-ID");
+  assert.equal(sock.sent.length, 2); // custom refused → default accepted
+  await mgr.send(ID, "972509998888", "עוד אחת");
+  assert.equal(sock.sent.length, 3); // from now on straight to the id WhatsApp accepts
+  assert.equal(mgr.summary()[0].send_default_id, true);
+  assert.equal(mgr.summary()[0].last_send_error, null);
+});
+
+test("send: a refused address falls back to the customer's other address; a timeout never does", async () => {
+  const { mgr, sock } = await connected();
+  const s = mgr.sessions.get(ID);
+  s.lidToPn = new Map([["123456789012345", "972509998888"]]);
+  s.jids = new Map([["972509998888", "123456789012345@lid"]]);
+  sock.sendMessage = async (jid, content, opts) => {
+    sock.sent.push({ jid });
+    if (jid.endsWith("@lid")) throw new Error("bad-request");
+    return { key: { id: opts?.messageId ?? "x" } };
+  };
+  await mgr.send(ID, "972509998888", "שלום");
+  assert.ok(sock.sent.some((x) => x.jid === "972509998888@s.whatsapp.net"));
+  assert.equal(s.jids.get("972509998888"), "972509998888@s.whatsapp.net"); // remembered
+  // a timeout is ambiguous: no second address is tried
+  const before = sock.sent.length;
+  sock.sendMessage = async (jid) => {
+    sock.sent.push({ jid });
+    throw new Error("send_timeout");
+  };
+  await assert.rejects(mgr.send(ID, "972509998888", "x"), /send_timeout/);
+  assert.equal(sock.sent.length, before + 1);
+});

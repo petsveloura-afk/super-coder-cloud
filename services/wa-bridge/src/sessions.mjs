@@ -21,6 +21,13 @@ function rememberSent(session, result) {
   }
 }
 
+/** WhatsApp answered "no" (nothing was delivered): bad-request / item-not-found / not-acceptable … — as opposed to a timeout or a cut connection */
+export function sendRefused(e) {
+  const code = e?.output?.statusCode ?? e?.data ?? null;
+  if (code === 400 || code === 404 || code === 406) return true;
+  return /bad-request|item-not-found|not-acceptable|invalid.?jid|forbidden|recipient/i.test(String(e?.message ?? ""));
+}
+
 export class SessionManager {
   /**
    * @param {object} o
@@ -358,6 +365,8 @@ export class SessionManager {
         last_inbound_ago_s: s.lastInboundAt ? Math.round((Date.now() - s.lastInboundAt) / 1000) : null,
         last_callback_ok_ago_s: s.lastPostOkAt ? Math.round((Date.now() - s.lastPostOkAt) / 1000) : null,
         outbox: s.outbox?.length ?? 0,
+        last_send_error: s.lastSendError ? { ago_s: Math.round((Date.now() - s.lastSendError.at) / 1000), message: s.lastSendError.message, status: s.lastSendError.status, to: s.lastSendError.to } : null,
+        send_default_id: Boolean(s.defaultIdOnly),
         phone_tail: s.phone ? String(s.phone).slice(-4) : null,
       });
     }
@@ -478,6 +487,61 @@ export class SessionManager {
     return this.status(id);
   }
 
+  /** every address the customer can be reached at, best first (the learned one, the phone-number one, the LID one) */
+  replyJidCandidates(session, digits, first = null) {
+    const out = [];
+    const add = (j) => {
+      if (j && !out.includes(j)) out.push(j);
+    };
+    add(first);
+    add(session?.jids?.get(digits));
+    const map = session?.lidToPn;
+    const pnOfLid = map?.get?.(digits);
+    if (pnOfLid) add(jidFromPhone(pnOfLid)); // digits is a LID → the phone address
+    add(jidFromPhone(digits));
+    if (map?.entries) for (const [lid, pn] of map.entries()) if (pn === digits) add(`${lid}@lid`); // digits is a phone → the LID address
+    return out;
+  }
+
+  /**
+   * One bubble. WhatsApp sometimes refuses a send with "bad-request" (a wrong address form for this customer, or a message id it does
+   * not accept). A refusal means NOTHING was delivered, so it is safe to try the next way before giving up: the same address with
+   * WhatsApp's own message id, then the customer's other address. A timeout is ambiguous and is never retried here (the caller's
+   * retry reuses the same message id, so WhatsApp drops a repeat). What worked is remembered for the next message.
+   */
+  async sendBubble(id, s, digits, firstJid, content, rec, i) {
+    const jids = this.replyJidCandidates(s, digits, firstJid);
+    let lastErr = null;
+    for (const j of jids) {
+      for (const custom of s.defaultIdOnly ? [false] : [true, false]) {
+        const messageId = custom ? (rec ? (rec.ids[i] ??= newMessageId()) : newMessageId()) : null;
+        if (messageId) s.sentIds?.add(messageId);
+        try {
+          const r = await withTimeout(s.sock.sendMessage(j, content, messageId ? { messageId } : undefined), 25_000, "send_timeout");
+          if (!custom) s.defaultIdOnly = true; // the custom id was refused, WhatsApp's own is accepted → use it from now on
+          if (j !== jids[0]) {
+            // another address worked where the first was refused → the next message goes there first
+            s.jids = s.jids ?? new Map();
+            s.jids.set(digits, j);
+            this.saveJids(id, s);
+          }
+          s.lastSendError = null;
+          if (rec) {
+            rec.done = i + 1;
+            rec.lastId = r?.key?.id ?? messageId ?? rec.lastId;
+          }
+          return r;
+        } catch (e) {
+          lastErr = e;
+          s.lastSendError = { at: Date.now(), message: String(e?.message ?? e).slice(0, 200), status: e?.output?.statusCode ?? null, to: j.replace(/\d(?=\d{4})/g, "•") };
+          this.log.error?.("wa-bridge: send refused", id.slice(0, 8), s.lastSendError.to, custom ? "custom-id" : "default-id", s.lastSendError.message);
+          if (!sendRefused(e)) throw e; // timeout / connection loss: ambiguous, never tried again with another address
+        }
+      }
+    }
+    throw lastErr ?? new Error("send_failed");
+  }
+
   /** per-request send progress (kept 10 minutes, bounded) — see send() */
   sendRecord(requestId) {
     if (typeof requestId !== "string" || !/^[\w-]{8,64}$/.test(requestId)) return null;
@@ -534,12 +598,11 @@ export class SessionManager {
         }
         await wait(typingPauseMs(parts[i]) * this.pauseScale);
       }
-      const messageId = rec ? (rec.ids[i] ??= newMessageId()) : newMessageId();
-      s.sentIds?.add(messageId);
-      const r = await withTimeout(s.sock.sendMessage(jid, img ? { image: { url: img }, caption: body.slice(0, 1000) } : { text: parts[i] }, { messageId }), 25_000, "send_timeout");
+      const content = img ? { image: { url: img }, caption: body.slice(0, 1000) } : { text: parts[i] };
+      const r = await this.sendBubble(id, s, digits, jid, content, rec, i);
       s.sentIds?.add(r?.key?.id);
       rememberSent(s, r);
-      lastId = r?.key?.id ?? messageId;
+      lastId = r?.key?.id ?? lastId;
       if (rec) {
         rec.done = i + 1;
         rec.lastId = lastId;
