@@ -11,7 +11,7 @@
 //                     to read new e-mails and run queued automations (faster than GitHub cron)
 import http from "node:http";
 import { SessionManager } from "./sessions.mjs";
-import { authorized, sign, validCallback, validSessionId } from "./util.mjs";
+import { authorized, createThrottledLogStream, installConsoleNoiseFilter, noiseStats, sign, validCallback, validSessionId } from "./util.mjs";
 import { upgradeToWebSocket } from "./ws.mjs";
 import { VoiceSession } from "./voice-realtime.mjs";
 
@@ -48,7 +48,7 @@ export function createServer({ manager, secret, appUrl, telegram = null }) {
       if (req.method === "GET" && url.pathname === "/health") return send(200, { ok: true, sessions: manager.sessions.size, telegram: Boolean(telegram?.configured()), telegram_sessions: telegram?.summary?.() ?? null, voice_realtime: Boolean(appUrl) }); // wave 56: + live calls
       if (!authorized(req.headers.authorization, secret)) return send(401, { error: "unauthorized" });
       // reliability upgrade: what every WhatsApp session is doing right now (status, retries, last message in, last callback accepted by the app)
-      if (req.method === "GET" && url.pathname === "/diagnostics") return send(200, { ok: true, appUrl: appUrl || null, sessions: manager.summary?.() ?? [] });
+      if (req.method === "GET" && url.pathname === "/diagnostics") return send(200, { ok: true, appUrl: appUrl || null, sessions: manager.summary?.() ?? [], log_noise: { ...noiseStats } });
       // personal Telegram accounts: /tg/sessions/{id}[/start|send|logout|password]
       const tg = url.pathname.match(/^\/tg\/sessions\/([^/]+)(?:\/(start|send|logout|password|voice))?$/); // wave 22: + voice
       if (tg) {
@@ -137,6 +137,9 @@ async function main() {
   // reliability upgrade: a stray failure inside WhatsApp's library is logged — it must not take the whole bridge (and every
   // business's WhatsApp) down; the service restart policy still covers a real crash.
   process.on("unhandledRejection", (e) => console.error("wa-bridge: unhandled rejection", e?.message ?? e));
+  // the signal library prints whole session objects (with PRIVATE keys) to the console on every session change — hundreds of lines a
+  // minute during a retry storm. They are dropped (counted, one summary line a minute) before anything else starts.
+  installConsoleNoiseFilter();
   const secret = process.env.WA_BRIDGE_SECRET ?? "";
   if (secret.length < 24) {
     console.error("WA_BRIDGE_SECRET must be set (at least 24 characters)");
@@ -153,7 +156,9 @@ async function main() {
     fetchLatestBaileysVersion: baileysMod.fetchLatestBaileysVersion,
     // wave 16: voice notes / images for the agent
     downloadMediaMessage: baileysMod.downloadMediaMessage,
-    logger: pino({ level: process.env.LOG_LEVEL ?? "warn" }),
+    makeCacheableSignalKeyStore: baileysMod.makeCacheableSignalKeyStore,
+    // a throttled destination: the same message is printed a few times per 30s, the rest is counted (Railway drops lines above 500/s)
+    logger: pino({ level: process.env.LOG_LEVEL ?? "warn" }, createThrottledLogStream(process.stdout)),
   };
   const manager = new SessionManager({ dataDir: process.env.DATA_DIR ?? "/data", secret, baileys });
   const restored = await manager.restoreAll();

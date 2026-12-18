@@ -344,3 +344,161 @@ export function isFreshMessage(msg, maxAgeSec = 180, nowMs = Date.now()) {
   if (!ts) return true; // no timestamp: treat as fresh (the web app deduplicates by message id)
   return nowMs / 1000 - ts <= maxAgeSec;
 }
+
+
+/* ------------------------------------------------------------------ log hygiene + decrypt-storm protection (additive) */
+
+/**
+ * Chats the bridge never answers: groups, the status feed (status@broadcast), broadcast lists and channels (newsletters).
+ * Given to WhatsApp's library as `shouldIgnoreJid`, such a message is acknowledged WITHOUT being decrypted. Before, a number
+ * that sits in a few groups made the library try (and fail) to decrypt every group / status message, and each failure
+ * produced error logs, retry requests and session rewrites — a flood that slowed the bridge and hid the real customer messages.
+ * Private chats (@s.whatsapp.net and the private-id form @lid) are never ignored.
+ */
+export function ignoreNonPrivateJid(jid) {
+  return typeof jid === "string" && /@(g\.us|broadcast|newsletter)$/.test(jid);
+}
+
+/**
+ * Console lines the signal library (libsignal) prints on every session change. `console.info("Closing session:", sessionEntry)`
+ * dumps the WHOLE session object — including its PRIVATE keys — into the service logs, hundreds of times a minute during a
+ * retry storm (Railway then drops lines: "rate limit of 500 logs/sec reached"). They carry no information the bridge needs.
+ */
+const NOISE_DROP = [
+  /^Closing session/i,
+  /^Opening session/i,
+  /^Removing old closed session/i,
+  /^Migrating session/i,
+  /^Session already (closed|open)/i,
+  /^Closing (open|stale open) session/i,
+  /^Decrypted message with closed session/i,
+];
+/** error lines that stay visible, but only as a short sample (never the stack, never an object) */
+const NOISE_SAMPLE = [/^Failed to decrypt message with any known session/i, /^Session error:/i, /^V1 session storage migration error/i];
+
+export function classifyConsoleNoise(args) {
+  const first = args?.[0];
+  if (typeof first !== "string") return null;
+  if (NOISE_DROP.some((r) => r.test(first))) return "drop";
+  if (NOISE_SAMPLE.some((r) => r.test(first))) return "sample";
+  return null;
+}
+
+export const noiseStats = { dropped: 0, sampled: 0, suppressed: 0, lastSummaryAt: 0 };
+
+/**
+ * Installs the filter on `con` (idempotent). Dropped lines are only counted; one summary line per minute says how many.
+ * A "sample" line (a real decrypt failure) is printed as ONE short line at most every `sampleEveryMs`.
+ * Returns a function that restores the original console methods (used by tests).
+ */
+export function installConsoleNoiseFilter(con = console, { summaryEveryMs = 60_000, sampleEveryMs = 30_000, now = () => Date.now() } = {}) {
+  if (con.__sccNoiseFilter) return con.__sccNoiseFilter.restore;
+  const orig = { log: con.log, info: con.info, warn: con.warn, error: con.error };
+  let lastSample = 0;
+  let pending = 0;
+  const wrap = (name) =>
+    function (...args) {
+      const kind = classifyConsoleNoise(args);
+      if (!kind) return orig[name].apply(con, args);
+      if (kind === "drop") {
+        noiseStats.dropped++;
+        pending++;
+        return undefined;
+      }
+      noiseStats.sampled++;
+      const t = now();
+      if (t - lastSample >= sampleEveryMs) {
+        lastSample = t;
+        return orig.warn.call(con, `wa-bridge: signal library: ${String(args[0]).split("\n")[0].slice(0, 160)} (sampled; repeats are counted, not printed)`);
+      }
+      noiseStats.suppressed++;
+      pending++;
+      return undefined;
+    };
+  con.log = wrap("log");
+  con.info = wrap("info");
+  con.warn = wrap("warn");
+  con.error = wrap("error");
+  const timer = setInterval(() => {
+    if (pending > 0) {
+      orig.warn.call(con, `wa-bridge: ${pending} repeated signal-library lines were suppressed in the last ${Math.round(summaryEveryMs / 1000)}s (no session data is printed)`);
+      pending = 0;
+    }
+    noiseStats.lastSummaryAt = now();
+  }, summaryEveryMs);
+  timer.unref?.();
+  const restore = () => {
+    clearInterval(timer);
+    con.log = orig.log;
+    con.info = orig.info;
+    con.warn = orig.warn;
+    con.error = orig.error;
+    delete con.__sccNoiseFilter;
+  };
+  Object.defineProperty(con, "__sccNoiseFilter", { value: { restore }, configurable: true, enumerable: false });
+  return restore;
+}
+
+/**
+ * A log destination for pino that can never flood the platform's log pipe (Railway drops everything above 500 lines/second —
+ * and the lines it drops are the ones that matter). The same message is printed `burst` times per window, the rest is counted
+ * and summarised once; a hard cap per second protects against many different messages at once. Fatal lines always pass.
+ */
+export function createThrottledLogStream(out = process.stdout, { burst = 5, windowMs = 30_000, maxPerSecond = 150, now = () => Date.now(), timers = true } = {}) {
+  const seen = new Map();
+  let secStart = 0;
+  let secCount = 0;
+  let capDropped = 0;
+  const emit = (level, msg) => out.write(`${JSON.stringify({ level, time: now(), msg })}\n`);
+  const flush = () => {
+    const t = now();
+    for (const [k, v] of seen) {
+      if (t - v.start >= windowMs) {
+        if (v.suppressed > 0) emit(40, `${k.slice(k.indexOf("|") + 1)} — repeated ${v.suppressed} more times in the last ${Math.round(windowMs / 1000)}s (not printed)`);
+        seen.delete(k);
+      }
+    }
+    if (capDropped > 0) {
+      emit(40, `log rate cap: ${capDropped} lines were not printed`);
+      capDropped = 0;
+    }
+  };
+  const stream = {
+    write(line) {
+      const s = String(line);
+      const level = Number(/"level":(\d+)/.exec(s)?.[1] ?? 30);
+      const t = now();
+      if (level < 60) {
+        const msg = /"msg":"((?:[^"\\]|\\.)*)"/.exec(s)?.[1] ?? "";
+        const key = `${level}|${msg}`;
+        let v = seen.get(key);
+        if (!v || t - v.start >= windowMs) {
+          if (v?.suppressed > 0) emit(40, `${msg} — repeated ${v.suppressed} more times (not printed)`);
+          v = { start: t, count: 0, suppressed: 0 };
+          seen.set(key, v);
+        }
+        v.count++;
+        if (v.count > burst) {
+          v.suppressed++;
+          return;
+        }
+        if (t - secStart >= 1000) {
+          secStart = t;
+          secCount = 0;
+        }
+        if (++secCount > maxPerSecond) {
+          capDropped++;
+          return;
+        }
+        if (seen.size > 500) seen.clear();
+      }
+      out.write(s.length > 6000 ? `${s.slice(0, 6000)}…\n` : s);
+    },
+    flush,
+  };
+  if (timers) {
+    const timer = setInterval(flush, Math.min(windowMs, 15_000));
+    timer.unref?.();
+  }
+  return stream;
+}

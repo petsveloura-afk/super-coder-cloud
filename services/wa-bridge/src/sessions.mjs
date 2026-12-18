@@ -5,6 +5,7 @@ import QRCode from "qrcode";
 import { RecentIds, attachMediaData, formatPairCode, jidFromPhone, lidFromJid, pairPhone, phoneFromJid, phoneFromKey, splitBubbles, typingPauseMs, messageMime, newMessageId, sign, toInboundEvent, toOwnerEvent, validSessionId, wantsMediaData } from "./util.mjs";
 import { decodeVoice } from "./util.mjs"; // wave 22
 import { isFreshMessage, reconnectDelayMs, withTimeout } from "./util.mjs"; // reliability upgrade
+import { ignoreNonPrivateJid } from "./util.mjs"; // decrypt-storm protection
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -129,9 +130,21 @@ export class SessionManager {
     } catch {
       version = undefined;
     }
+    // Baileys' documented production setup: signal keys are cached in memory (far fewer disk reads / writes while many messages
+    // arrive or WhatsApp asks for re-sends). Falls back to the plain state when the helper is not available.
+    let auth = state;
+    try {
+      const cacheable = this.baileys.makeCacheableSignalKeyStore;
+      if (typeof cacheable === "function" && state?.keys) auth = { creds: state.creds, keys: cacheable(state.keys, this.baileys.logger) };
+    } catch {
+      auth = state;
+    }
     const sock = makeWASocket({
-      auth: state,
+      auth,
       version,
+      // groups, the status feed, broadcast lists and channels are never answered by the agent: they are acknowledged WITHOUT being
+      // decrypted, so a failed decrypt there can no longer flood the logs / trigger re-send storms that slow down real customer chats
+      shouldIgnoreJid: ignoreNonPrivateJid,
       printQRInTerminal: false,
       browser: Browsers ? Browsers.ubuntu("Super Coder Cloud") : undefined,
       markOnlineOnConnect: false,

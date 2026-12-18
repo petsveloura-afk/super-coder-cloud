@@ -24,6 +24,11 @@ export async function updateSession(request: NextRequest, response: NextResponse
       },
     },
   });
+  // The user is verified below by getClaims() (signature check). The two-step-sign-in level read after it goes through getSession()
+  // inside the library, and the library then prints "Using the user object as returned from supabase.auth.getSession() ... could be
+  // insecure" on EVERY request (about 18,000 error lines a week in the service log). Nothing here trusts that object for access,
+  // so the warning is switched off for this client only.
+  (supabase.auth as unknown as { suppressGetSessionWarning?: boolean }).suppressGetSessionWarning = true;
   const { data } = await supabase.auth.getClaims();
   const sub = data?.claims?.sub;
   const user = typeof sub === "string" && sub ? { id: sub } : null;

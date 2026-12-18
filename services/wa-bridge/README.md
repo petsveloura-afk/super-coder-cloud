@@ -58,3 +58,13 @@ Reliability (added): a replaced / dead socket is retired and rebuilt (a watchdog
 (backoff up to 60s); an answer waits up to 12s for a session that is reconnecting; callbacks the app could not take are kept and retried;
 messages handed over by WhatsApp as "append", contact cards, live locations, polls and interactive replies are no longer dropped;
 messages the bridge sent itself are recognised by their id even after a restart (they can no longer look like "the owner typed").
+
+## Log flood / "failed to decrypt message" (upgrade 16)
+- Groups, the status feed (`status@broadcast`), broadcast lists and channels are never answered, so the bridge now tells WhatsApp's library to
+  skip them (`shouldIgnoreJid`): they are acknowledged without being decrypted. Private chats (`@s.whatsapp.net`, `@lid`) are untouched.
+- The signal library printed whole session objects — **including private keys** — to the console on every session change
+  (`Closing session: SessionEntry {…}`). Those lines are dropped (counted; one summary line a minute) and a repeating error such as
+  `failed to decrypt message` is printed a few times per 30 seconds and then summarised, so Railway's 500 lines/second limit is not reached.
+  `GET /diagnostics` shows `log_noise` (how many lines were dropped).
+- Keys of the Signal sessions are cached in memory (Baileys' documented production setup) — less disk work during a re-send storm.
+- If the old logs were ever shared outside the team, treat the printed session keys as exposed: unlink and re-link the WhatsApp number once.
