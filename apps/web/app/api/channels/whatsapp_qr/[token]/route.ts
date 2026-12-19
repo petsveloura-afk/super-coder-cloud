@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { loadAccountByToken } from "@/lib/channels/accounts";
+import { loadAccountByTokenChecked } from "@/lib/channels/accounts";
 import { ingest } from "@/lib/channels/ingest";
 import { verifyBridgeSignature } from "@/lib/channels/wa-bridge";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -36,7 +36,10 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   if (!verifyBridgeSignature(raw, request.headers.get("x-scc-timestamp"), request.headers.get("x-scc-signature"))) {
     return NextResponse.json({ ok: false }, { status: 401 });
   }
-  const acc = await loadAccountByToken("whatsapp_qr", token).catch(() => null);
+  // a database hiccup answers 503 (the bridge keeps the message and retries); only a truly unknown token answers 404
+  const loaded = await loadAccountByTokenChecked("whatsapp_qr", token);
+  if (loaded.failed) return NextResponse.json({ ok: false, error: "temporary" }, { status: 503 });
+  const acc = loaded.account;
   if (!acc) return NextResponse.json({ ok: false }, { status: 404 });
   let ev: BridgeEvent;
   try {

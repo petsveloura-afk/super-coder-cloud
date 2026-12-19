@@ -287,7 +287,7 @@ export function classifyError(message: string, now = new Date()): Classified {
     if (/per ?day|PerDay|daily|requests per day|RPD/i.test(m)) return { kind: "daily", restMs: Math.min(untilDailyReset(now), 3 * 3600_000), scope: "key+model", reason: "daily quota used up" };
     return { kind: "rate", restMs: Math.min(Math.max(retryS * 1000, 20_000), 120_000), scope: "key+model", reason: "per-minute limit" };
   }
-  if (status === 404 || /not found|does not exist|is not supported|model_not_found|no endpoints/i.test(m)) return { kind: "model", restMs: 12 * 3600_000, scope: "model", reason: "model not available" };
+  if (status === 404 || /not found|does not exist|is not supported|model_not_found|no endpoints|unknown model/i.test(m)) return { kind: "model", restMs: 12 * 3600_000, scope: "model", reason: "model not available" };
   if (status === 401 || status === 403 || /API key not valid|invalid api key|unauthor|permission/i.test(m)) return { kind: "auth", restMs: 3600_000, scope: "key", reason: "invalid or blocked key" };
   if (status === 400 && /api key/i.test(m)) return { kind: "auth", restMs: 3600_000, scope: "key", reason: "invalid key" };
   if (status >= 500 || /timeout|aborted|fetch failed|ECONN|ETIMEDOUT/i.test(m)) return { kind: "server", restMs: 15_000, scope: "key+model", reason: "provider error / timeout" };

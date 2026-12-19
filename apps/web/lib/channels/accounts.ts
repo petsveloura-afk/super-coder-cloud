@@ -55,6 +55,39 @@ export async function loadAccountByToken(kind: Kind, token: string): Promise<Loa
   };
 }
 
+/**
+ * Like loadAccountByToken, but tells a database failure apart from "no such account".
+ * A hiccup of the database must answer the bridge 503 (it keeps the customer's message and retries) —
+ * never 404 ("unknown account"), which the bridge treats as a permanent refusal and drops the message.
+ */
+export async function loadAccountByTokenChecked(kind: Kind, token: string): Promise<{ account: LoadedAccount | null; failed: boolean }> {
+  try {
+    const admin = createAdminClient();
+    const { data, error } = await admin
+      .from("channel_accounts")
+      .select("id, organization_id, kind, status, config, secret_enc, webhook_token")
+      .eq("kind", kind)
+      .eq("webhook_token", token)
+      .maybeSingle();
+    if (error) return { account: null, failed: true };
+    if (!data) return { account: null, failed: false };
+    return {
+      account: {
+        id: data.id as string,
+        organization_id: data.organization_id as string,
+        kind: data.kind as Kind,
+        status: data.status as string,
+        config: (data.config as Record<string, string>) ?? {},
+        secrets: openSecrets(data.secret_enc as string | null),
+        webhook_token: data.webhook_token as string,
+      },
+      failed: false,
+    };
+  } catch {
+    return { account: null, failed: true };
+  }
+}
+
 export async function markAccountError(id: string, error: string | null) {
   const admin = createAdminClient();
   await admin.from("channel_accounts").update({ status: error ? "error" : "active", last_error: error, updated_at: new Date().toISOString() }).eq("id", id);
