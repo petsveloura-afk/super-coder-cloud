@@ -10,6 +10,7 @@
 - `apps/web/app/api/channels/whatsapp_qr/[token]/route.ts` ו־`telegram_user/[token]/route.ts`: כשל במסד מחזיר **503**; הגשר שומר את ההודעה ומנסה שוב (outbox קיים). 404 נשאר רק לטוקן שבאמת לא קיים.
 - `apps/web/lib/ai/router-core.ts`: `unknown model` מסווג "מודל לא זמין" (מנוחה של 12 שעות). שאר הסיווגים לא השתנו.
 - `.github/workflows/jobs.yml` ו־`keepalive.yml`: `curl -m` לכל צעד, ו־`timeout-minutes` של Automation jobs הועלה ל־12.
+- `apps/web/lib/ops/self-clock.ts`: בכל עלייה של האפליקציה היא מתזמנת מחדש את ה־pg_cron במסד, ו־`meta-inbound-sync` חזר בכל פעם לברירת המחדל של **30 שניות**. עכשיו הוא נקבע ל־5 דקות (השעון הפנימי של האפליקציה כבר מריץ אותו כל דקה).
 - בדיקה חדשה: `apps/web/tests/unit/channel-token-503.test.ts`.
 
 ## נבדק

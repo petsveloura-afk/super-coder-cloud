@@ -42,7 +42,9 @@ async function repointDatabaseClock(secret: string): Promise<void> {
     const calls: [string, Record<string, string>][] = [
       ["schedule_platform_jobs", { p_site_url: site, p_cron_secret: secret }],
       ["schedule_team_job", { p_site_url: site, p_cron_secret: secret }],
-      ["schedule_meta_inbound_sync", { p_site_url: site, p_cron_secret: secret }],
+      // every 5 minutes (the SQL default is every 30 seconds): the app's own clock already runs meta-sync every minute, and on a small
+      // database a 30-second pg_cron call on every boot re-created the overload
+      ["schedule_meta_inbound_sync", { p_site_url: site, p_cron_secret: secret, p_every: "*/5 * * * *" }],
     ];
     for (const [fn, args] of calls) {
       const { data, error } = await admin.rpc(fn, args);
